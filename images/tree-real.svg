@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+<rect width="800" height="800" fill="#eef4f0"/>
+<circle cx="400" cy="420" r="300" fill="#ffffff" opacity=".6"/>
+<rect x="378" y="630" width="44" height="70" rx="6" fill="#7a4b2a"/>
+<polygon points="400,110 280,299 520,299" fill="#0f4a2a"/>
+<polygon points="400,218 210,407 590,407" fill="#17613a"/>
+<polygon points="400,326 140,515 660,515" fill="#0f4a2a"/>
+<polygon points="400,434 70,623 730,623" fill="#17613a"/>
+<polygon points="400,70.0 413,100.0 444,100.0 419,118.0 428,148.0 400,130.0 372,148.0 381,118.0 356,100.0 387,100.0" fill="#d4a62a"/>
+<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b7f74" text-anchor="middle">фото скоро</text>
+</svg>

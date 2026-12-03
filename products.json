@@ -1,0 +1,197 @@
+[
+  {
+    "id": "NG-001",
+    "section": "Новый год",
+    "title": "Ёлка искусственная (серия 1)",
+    "images": [
+      "images/tree-green.svg"
+    ],
+    "badge": "Выгодно",
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-001-150",
+        "label": "150 см",
+        "price": 5000
+      },
+      {
+        "code": "NG-001-180",
+        "label": "180 см",
+        "price": 9300
+      },
+      {
+        "code": "NG-001-210",
+        "label": "210 см",
+        "price": 11700
+      },
+      {
+        "code": "NG-001-240",
+        "label": "240 см",
+        "price": 14800
+      }
+    ]
+  },
+  {
+    "id": "NG-002",
+    "section": "Новый год",
+    "title": "Ёлка HANNA & CO",
+    "images": [
+      "images/tree-small.svg"
+    ],
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-002-120",
+        "label": "120 см",
+        "price": 3900
+      },
+      {
+        "code": "NG-002-150",
+        "label": "150 см",
+        "price": 6500
+      }
+    ]
+  },
+  {
+    "id": "NG-003",
+    "section": "Новый год",
+    "title": "Ёлка MAPKET",
+    "images": [
+      "images/tree-dark.svg"
+    ],
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-003-180",
+        "label": "180 см",
+        "price": 11500
+      },
+      {
+        "code": "NG-003-210",
+        "label": "210 см",
+        "price": 12500
+      },
+      {
+        "code": "NG-003-240",
+        "label": "240 см",
+        "price": 16500
+      }
+    ]
+  },
+  {
+    "id": "NG-004",
+    "section": "Новый год",
+    "title": "Ёлка «Реал»",
+    "images": [
+      "images/tree-real.svg"
+    ],
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-004-180",
+        "label": "180 см",
+        "price": 23500
+      },
+      {
+        "code": "NG-004-210",
+        "label": "210 см",
+        "price": 30000
+      }
+    ]
+  },
+  {
+    "id": "NG-005",
+    "section": "Новый год",
+    "title": "Ёлка «Метелица» со снегом",
+    "description": "Заснеженная ёлка, плотная хвоя",
+    "images": [
+      "images/tree-snow.svg"
+    ],
+    "badge": "Хит",
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-005-180",
+        "label": "180 см",
+        "price": 18500
+      },
+      {
+        "code": "NG-005-210",
+        "label": "210 см",
+        "price": 31000
+      },
+      {
+        "code": "NG-005-240",
+        "label": "240 см",
+        "price": 43500
+      }
+    ]
+  },
+  {
+    "id": "NG-006",
+    "section": "Новый год",
+    "title": "Гирлянда «Роса», тёплый белый",
+    "description": "Тёплый белый свет. Для ёлки, окон и веранды",
+    "images": [
+      "images/garland.svg"
+    ],
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-006-20",
+        "label": "20 м",
+        "price": 1600
+      },
+      {
+        "code": "NG-006-50",
+        "label": "50 м",
+        "price": 2100
+      },
+      {
+        "code": "NG-006-100",
+        "label": "100 м",
+        "price": 3200
+      }
+    ]
+  },
+  {
+    "id": "NG-007",
+    "section": "Новый год",
+    "title": "Набор шаров: красный, белый, зелёный",
+    "images": [
+      "images/balls-rwg.svg"
+    ],
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-007",
+        "label": "Набор",
+        "price": 2500
+      }
+    ]
+  },
+  {
+    "id": "NG-008",
+    "section": "Новый год",
+    "title": "Набор шаров: красный, золотистый",
+    "images": [
+      "images/balls-rg.svg"
+    ],
+    "inStock": true,
+    "priceDate": "2026-12-04",
+    "variants": [
+      {
+        "code": "NG-008",
+        "label": "Набор",
+        "price": 2500
+      }
+    ]
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "shopName": "Заказы с доставкой · Булаево",
+  "tagline": "Булаево · заказы с доставкой",
+  "whatsappNumber": "",
+  "sellerName": "",
+  "kaspiRecipient": "",
+  "village": "село Булаево, Северо-Казахстанская область",
+  "deliveryDays": "4–5",
+  "freeDeliveryFrom": 5000,
+  "pricesUpdatedAt": "2026-12-04",
+  "about": "Живу в Булаево. Заказываю товары у проверенных магазинов и привожу их в село, чтобы вам не ездить в город и не разбираться с доставкой. Всё общение и оплата только через мой WhatsApp.",
+  "sellerPhoto": "images/seller.svg",
+  "sections": [
+    {"name": "Новый год", "prefix": "NG"},
+    {"name": "Инструменты", "prefix": "TL"},
+    {"name": "Бытовая техника", "prefix": "BT"}
+  ]
+}

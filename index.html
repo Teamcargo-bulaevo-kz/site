@@ -2,141 +2,138 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Сайт-визитка для профессиональной презентации">
-  <title>Сайт-визитка</title>
-  <style>
-    body {
-      margin: 0;
-      font-family: Arial, sans-serif;
-      background-color: #121212;
-      color: #ffffff;
-      line-height: 1.6;
-    }
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Заказы с доставкой · Булаево — ёлки, гирлянды, товары под заказ</title>
+  <meta name="description" content="Каталог товаров под заказ с доставкой в село Булаево. Выберите товар, нажмите «Заказать» и напишите в WhatsApp. Доставка 4–5 дней, оплата переводом.">
+  <meta name="theme-color" content="#14532d">
 
-    header {
-      text-align: center;
-      padding: 50px 20px;
-      background-color: #1e1e1e;
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
-    }
+  <!-- Превью ссылки в WhatsApp. ВАЖНО: после публикации замените адрес
+       https://maxim-zakazy.pages.dev на настоящий адрес сайта (см. README.md) -->
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="Заказы с доставкой · Булаево">
+  <meta property="og:title" content="Заказы с доставкой · Булаево">
+  <meta property="og:description" content="Ёлки, гирлянды и другие товары под заказ. Доставка в Булаево 4–5 дней. Заказ через WhatsApp.">
+  <meta property="og:url" content="https://maxim-zakazy.pages.dev/">
+  <meta property="og:image" content="https://maxim-zakazy.pages.dev/og-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Заказы с доставкой · Булаево">
+  <meta name="twitter:card" content="summary_large_image">
 
-    header h1 {
-      margin: 0;
-      font-size: 2.5rem;
-      color: #ffcc00;
-    }
-
-    header p {
-      margin: 10px 0 0;
-      font-size: 1.2rem;
-      color: #cccccc;
-    }
-
-    nav {
-      text-align: center;
-      margin-top: 20px;
-    }
-
-    nav a {
-      text-decoration: none;
-      color: #ffcc00;
-      margin: 0 15px;
-      font-weight: bold;
-    }
-
-    nav a:hover {
-      color: #ffffff;
-    }
-
-    section {
-      padding: 50px 20px;
-      max-width: 800px;
-      margin: 0 auto;
-    }
-
-    section h2 {
-      margin-top: 0;
-      color: #ffcc00;
-      text-align: center;
-    }
-   #contact a {
-     color: #ffcc00; /* Цвет ссылок в разделе       контактов */
-    }
-
-    #contact a:hover {
-    color: #c26eff; /* Цвет ссылок при наведении     */
-    }
-    footer {
-      text-align: center;
-      padding: 20px;
-      background-color: #1e1e1e;
-      color: #cccccc;
-      margin-top: 20px;
-    }
-
-    footer a {
-      color: #ffcc00;
-      text-decoration: none;
-    }
-
-    footer a:hover {
-      color: #ffffff;
-    }
-
-    .button {
-      display: inline-block;
-      padding: 10px 20px;
-      background-color: #ffcc00;
-      color: #121212;
-      text-decoration: none;
-      border-radius: 5px;
-      margin-top: 20px;
-    }
-
-    .button:hover {
-      background-color: #ffffff;
-      color: #121212;
-    }
-  </style>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preload" href="fonts/montserrat-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header id="header">
-    <h1>Имя Фамилия</h1>
-    <p>Ваша профессия или слоган</p>
-    <nav>
-      <a href="#about">Обо мне</a>
-      <a href="#services">Услуги</a>
-      <a href="#contact">Контакты</a>
-    </nav>
+  <div id="config-warning" class="config-warning" hidden></div>
+
+  <header class="header">
+    <div class="wrap header__inner">
+      <div class="brand">
+        <img class="brand__logo" src="favicon.svg" alt="" width="40" height="40">
+        <div>
+          <div class="brand__name" id="shop-name">Заказы с доставкой · Булаево</div>
+          <div class="brand__tag" id="shop-tagline">Булаево · заказы с доставкой</div>
+        </div>
+      </div>
+      <a class="btn btn--wa btn--header js-wa-general" href="#" rel="noopener">
+        <svg class="wa-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.3.8 3.2.7a2.7 2.7 0 0 0 1.8-1.3 2.2 2.2 0 0 0 .2-1.3c-.1-.1-.2-.2-.5-.3z"/></svg>
+        <span>Написать в WhatsApp</span>
+      </a>
+    </div>
   </header>
 
-  <section id="about">
-    <h2>Обо мне</h2>
-    <p>Я профессионал в своей области с многолетним опытом. Работаю с клиентами, чтобы создавать уникальные и качественные решения. Люблю свою работу и постоянно развиваюсь.</p>
-  </section>
+  <main>
+    <section class="wrap seller-strip" aria-label="Продавец">
+      <p>Продавец: <b class="js-seller-name">Максим</b>, <span class="js-village">село Булаево</span>. WhatsApp: <a class="js-wa-general js-phone" href="#">—</a></p>
+    </section>
 
-  <section id="services">
-    <h2>Услуги</h2>
-    <p>Предлагаю следующие услуги:</p>
-    <ul>
-      <li>Консультации</li>
-      <li>Дизайн и разработка</li>
-      <li>Поддержка и обслуживание</li>
-    </ul>
-    <a href="#contact" class="button">Связаться со мной</a>
-  </section>
+    <section class="wrap steps" aria-labelledby="steps-title">
+      <h2 id="steps-title" class="h2">Как это работает</h2>
+      <ol class="steps__list">
+        <li><span class="steps__num">1</span><span>Выберите товар и размер</span></li>
+        <li><span class="steps__num">2</span><span>Нажмите «Заказать» и напишите нам в WhatsApp</span></li>
+        <li><span class="steps__num">3</span><span>Оплатите переводом по реквизитам из чата</span></li>
+        <li><span class="steps__num">4</span><span>Получите заказ в Булаево через <b class="js-days">4–5</b> дней</span></li>
+      </ol>
+    </section>
 
-  <section id="contact">
-    <h2>Контакты</h2>
-    <p>Вы можете связаться со мной по следующему адресу:</p>
-    <p>Email: <a href="mailto:example@email.com">example@email.com</a></p>
-    <p>Телефон: <a href="tel:+1234567890">+1234567890</a></p>
-  </section>
+    <section class="wrap catalog" aria-labelledby="catalog-title">
+      <h2 id="catalog-title" class="h2">Каталог</h2>
+      <div class="search">
+        <label class="visually-hidden" for="search">Поиск по названию</label>
+        <svg class="search__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5.1 5.1 1.4-1.4-5.1-5.1A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg>
+        <input id="search" class="search__input" type="search" placeholder="Поиск: ёлка, гирлянда…" autocomplete="off" enterkeyhint="search">
+        <button class="search__clear" id="search-clear" type="button" aria-label="Очистить поиск" hidden>×</button>
+      </div>
+      <div class="chips chips--sections" id="sections" role="tablist" aria-label="Разделы"></div>
+      <p class="catalog__status" id="status" aria-live="polite"></p>
+      <div class="grid" id="grid">
+        <noscript><p>Для просмотра каталога включите JavaScript или напишите нам в WhatsApp.</p></noscript>
+      </div>
+    </section>
 
-  <footer>
-    <p>&copy; 2025 Имя Фамилия. Все права защищены.</p>
-    <p><a href="#header">Вернуться наверх</a></p>
+    <section class="wrap info" aria-labelledby="info-title">
+      <h2 id="info-title" class="h2">Условия</h2>
+      <div class="info__grid">
+        <article class="info__card" id="delivery">
+          <h3>🚚 Доставка</h3>
+          <p>Срок: <b class="js-days">4–5</b> дней после оплаты (обычно 3–4 дня плюс день запаса). Заказы привозятся в Булаево, о приезде сообщу в WhatsApp.</p>
+        </article>
+        <article class="info__card" id="payment">
+          <h3>💳 Оплата</h3>
+          <p>Перевод на Kaspi Gold, получатель: <b class="js-recipient">имя будет указано</b> (вы видите имя при переводе). Цена фиксируется на момент оплаты, так как цены и акции у поставщика меняются.</p>
+          <p class="info__warn">Переводите только по реквизитам, которые я написал лично в WhatsApp.</p>
+        </article>
+        <article class="info__card" id="return">
+          <h3>↩️ Возврат</h3>
+          <p>В течение 14 дней после получения, если товар не использовали и сохранён товарный вид. Брак: до 30 дней. Открывайте посылку аккуратно, не выбрасывайте упаковку и этикетки. Деньги возвращаю после того, как их вернёт магазин. Некоторые категории товаров по закону вернуть нельзя.</p>
+        </article>
+        <article class="info__card" id="minimum">
+          <h3>🧾 Минимальная сумма</h3>
+          <p>Бесплатная доставка до меня действует от <b class="js-free-from">5 000 ₸</b> в заказе, поэтому недорогие товары лучше добавлять к основному заказу.</p>
+        </article>
+        <article class="info__card info__card--about" id="about">
+          <h3>👋 О продавце</h3>
+          <div class="about">
+            <img class="about__photo" id="seller-photo" src="images/seller.svg" alt="Фото продавца" width="88" height="88" loading="lazy">
+            <div>
+              <p class="about__name"><b class="js-seller-name">Максим</b>, <span class="js-village">село Булаево</span></p>
+              <p id="about-text">Живу в Булаево. Заказываю товары у проверенных магазинов и привожу их в село.</p>
+            </div>
+          </div>
+        </article>
+        <article class="info__card" id="contacts">
+          <h3>📞 Контакты</h3>
+          <p>WhatsApp: <a class="js-wa-general js-phone" href="#">—</a></p>
+          <p><span class="js-village">село Булаево</span></p>
+          <p class="info__muted">На сайте нет оплаты и не нужно вводить данные карты. Все вопросы и заказы только в WhatsApp.</p>
+          <a class="btn btn--wa btn--block js-wa-general" href="#" rel="noopener">Написать в WhatsApp</a>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <p>Цены обновлены: <b id="prices-date">—</b></p>
+      <p>WhatsApp: <a class="js-wa-general js-phone" href="#">—</a></p>
+      <p class="footer__muted"><span id="footer-shop">Заказы с доставкой · Булаево</span>. Сайт-каталог, оплаты на сайте нет.</p>
+    </div>
   </footer>
+
+  <!-- Подробное окно товара -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal__backdrop" data-close></div>
+    <div class="modal__box" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button class="modal__close" type="button" aria-label="Закрыть" data-close>×</button>
+      <div class="modal__body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="app.js" defer></script>
 </body>
 </html>
