@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
-<rect width="800" height="800" fill="#eef4f0"/>
-<circle cx="400" cy="420" r="300" fill="#ffffff" opacity=".6"/>
+<rect width="800" height="800" fill="#141414"/>
+<circle cx="400" cy="420" r="300" fill="#1e1e1e"/>
 <line x1="270" y1="160" x2="270" y2="235" stroke="#8a8a8a" stroke-width="3"/><rect x="256" y="230" width="28" height="18" rx="3" fill="#c9a23a"/><circle cx="270" cy="330" r="85" fill="#c8102e"/><circle cx="242" cy="300" r="18" fill="#fff" opacity=".45"/>
 <line x1="530" y1="160" x2="530" y2="235" stroke="#8a8a8a" stroke-width="3"/><rect x="516" y="230" width="28" height="18" rx="3" fill="#c9a23a"/><circle cx="530" cy="330" r="85" fill="#f3f3f3"/><circle cx="502" cy="300" r="18" fill="#fff" opacity=".45"/>
 <line x1="400" y1="350" x2="400" y2="425" stroke="#8a8a8a" stroke-width="3"/><rect x="386" y="420" width="28" height="18" rx="3" fill="#c9a23a"/><circle cx="400" cy="520" r="85" fill="#1f7a45"/><circle cx="372" cy="490" r="18" fill="#fff" opacity=".45"/>
 <line x1="250" y1="390" x2="250" y2="465" stroke="#8a8a8a" stroke-width="3"/><rect x="236" y="460" width="28" height="18" rx="3" fill="#c9a23a"/><circle cx="250" cy="560" r="85" fill="#c8102e"/><circle cx="222" cy="530" r="18" fill="#fff" opacity=".45"/>
 <line x1="550" y1="390" x2="550" y2="465" stroke="#8a8a8a" stroke-width="3"/><rect x="536" y="460" width="28" height="18" rx="3" fill="#c9a23a"/><circle cx="550" cy="560" r="85" fill="#f3f3f3"/><circle cx="522" cy="530" r="18" fill="#fff" opacity=".45"/>
 <line x1="400" y1="130" x2="400" y2="205" stroke="#8a8a8a" stroke-width="3"/><rect x="386" y="200" width="28" height="18" rx="3" fill="#c9a23a"/><circle cx="400" cy="300" r="85" fill="#1f7a45"/><circle cx="372" cy="270" r="18" fill="#fff" opacity=".45"/>
-<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b7f74" text-anchor="middle">фото скоро</text>
+<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b6b6b" text-anchor="middle">фото скоро</text>
 </svg>

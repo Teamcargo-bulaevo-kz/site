@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
-<rect width="800" height="800" fill="#1d2b24"/>
+<rect width="800" height="800" fill="#141414"/>
 
-<path d="M80,300 C250,450 550,150 720,300 M80,450 C250,600 550,300 720,450 M80,600 C250,750 550,450 720,600" stroke="#2c3e33" stroke-width="5" fill="none"/>
+<path d="M80,300 C250,450 550,150 720,300 M80,450 C250,600 550,300 720,450 M80,600 C250,750 550,450 720,600" stroke="#555" stroke-width="5" fill="none"/>
 <circle cx="80" cy="300" r="16" fill="#ffd27a" opacity=".35"/><circle cx="80" cy="300" r="7" fill="#ffe7a8"/>
 <circle cx="129" cy="327" r="16" fill="#ffd27a" opacity=".35"/><circle cx="129" cy="327" r="7" fill="#ffe7a8"/>
 <circle cx="178" cy="341" r="16" fill="#ffd27a" opacity=".35"/><circle cx="178" cy="341" r="7" fill="#ffe7a8"/>
@@ -44,5 +44,5 @@
 <circle cx="622" cy="559" r="16" fill="#ffd27a" opacity=".35"/><circle cx="622" cy="559" r="7" fill="#ffe7a8"/>
 <circle cx="671" cy="573" r="16" fill="#ffd27a" opacity=".35"/><circle cx="671" cy="573" r="7" fill="#ffe7a8"/>
 <circle cx="720" cy="600" r="16" fill="#ffd27a" opacity=".35"/><circle cx="720" cy="600" r="7" fill="#ffe7a8"/>
-<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b7f74" text-anchor="middle">фото скоро</text>
+<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b6b6b" text-anchor="middle">фото скоро</text>
 </svg>

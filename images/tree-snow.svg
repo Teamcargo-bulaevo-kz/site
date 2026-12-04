@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
-<rect width="800" height="800" fill="#e8f0f6"/>
-<circle cx="400" cy="420" r="300" fill="#ffffff" opacity=".6"/>
+<rect width="800" height="800" fill="#141414"/>
+<circle cx="400" cy="420" r="300" fill="#1e1e1e"/>
 <rect x="378" y="630" width="44" height="70" rx="6" fill="#7a4b2a"/>
 <polygon points="400,110 280,299 520,299" fill="#1b6b3a"/>
 <path d="M280,299 q30,-26 60,-6 t60,-4 t60,2 t60,8 z" fill="#ffffff"/>
@@ -21,5 +21,5 @@
 <circle cx="560" cy="510" r="13" fill="#d4a62a"/>
 <circle cx="486" cy="547" r="13" fill="#ffffff"/>
 <circle cx="311" cy="585" r="13" fill="#c8102e"/>
-<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b7f74" text-anchor="middle">фото скоро</text>
+<text x="400" y="770" font-family="Arial,sans-serif" font-size="26" fill="#6b6b6b" text-anchor="middle">фото скоро</text>
 </svg>
