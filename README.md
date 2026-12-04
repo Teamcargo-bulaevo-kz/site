@@ -20,7 +20,7 @@
    ```
    Скрипт уменьшит фото до 800 px и примерно до 120 КБ. Затем в `products.json` поменяйте пути в `images`, например `"images/metelitsa.jpg"`. У товара может быть до 3 фото.
 3. **Ваше фото** для блока «О продавце»: положите `images/seller.jpg` и укажите его в `config.json` → `sellerPhoto`.
-4. **Адрес сайта в превью.** В `index.html` в тегах `og:url` и `og:image` стоит пример `https://maxim-zakazy.pages.dev`. После публикации замените его на настоящий адрес. Иначе в WhatsApp не появится картинка-превью.
+4. **Адрес сайта в превью.** Сайт опубликован на GitHub Pages: https://teamcargo-bulaevo-kz.github.io/site/ — этот адрес прописан в `index.html` в тегах `og:url` и `og:image`. Если переедете на Cloudflare Pages или свой домен, поменяйте его там, иначе в WhatsApp не появится картинка-превью.
 
 ## Как обновлять цены (раз в 2–3 дня)
 
@@ -73,7 +73,7 @@
 
 Статистика (по желанию): Cloudflare → Web Analytics, без cookie.
 
-Запасной вариант: GitHub Pages (Settings → Pages → Deploy from branch → `main` / root). Файл `.nojekyll` уже лежит в корне.
+**Сейчас сайт работает на GitHub Pages** (Settings → Pages → Deploy from branch → `main` / root): https://teamcargo-bulaevo-kz.github.io/site/ — любое изменение в ветке `main` появляется на сайте через 1–2 минуты. Файл `.nojekyll` уже лежит в корне.
 
 ## Как проверить на своём компьютере
 
@@ -96,7 +96,6 @@ python3 -m http.server 8000
 | `og-cover.jpg` | картинка-превью для WhatsApp, 1200×630 |
 | `_headers` | для Cloudflare: `products.json` не кэшируется, цены всегда свежие |
 | `tools/resize_images.py` | сжатие фото |
-| `wizitka-old.html` | старая сайт-визитка, которая лежала в репозитории раньше |
 
 ## Проверено (v1, критерии приёмки из SPEC.md)
 
