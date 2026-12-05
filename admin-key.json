@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "note": "Зашифрованный ключ доступа админки. Без логина и пароля расшифровать нельзя.",
+  "users": {
+    "lazyshadow777": {
+      "salt": "c/0CJpRloXXAe2Dga1GvsA==",
+      "iv": "YBPJ2THdrI2XkHP5",
+      "ct": "fd+CgwaVZl5wGfWdPZvqnDSGPdY4nWrslbmiHUJ0BalHt8SQ3WljcZ5qo7I+QQ70B/36ce71RAAG5dVyt+jCZjWoG3e4nxX9yeUd6/g1LeIObf/XxYjECNhlHvOv9wKGrYhICILTWoNu55ZMjw==",
+      "iter": 310000
+    }
+  }
+}
