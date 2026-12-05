@@ -256,6 +256,7 @@
         S.data = { links: d.links || {}, costs: d.costs || {} };
         // если прочитать не удалось, пустые данные всё равно должны сохраниться при публикации
         S.origData = S.dataLost ? '' : JSON.stringify(S.data);
+        snapshotBase();
         updateSavebar();
       });
     });
@@ -272,6 +273,39 @@
 
   var previewCache = {}; // фото, только что опубликованные: Pages отдаст их через 1–2 минуты
   function imgSrc(path) { return S.files[path] ? S.files[path].dataUrl : (previewCache[path] || path); }
+
+  /* Снимок «как было» на момент входа/последней публикации: с ним сравниваем новые цены */
+  function snapshotBase() {
+    S.baseCosts = clone(S.data.costs || {});
+    S.basePrices = {};
+    try { JSON.parse(S.origProducts).forEach(function (p) { p.variants.forEach(function (v) { S.basePrices[v.code] = v.price; }); }); } catch (e) { /* пусто */ }
+  }
+  function baseCost(code) { return (S.baseCosts || {})[code] || null; }
+  function setCost(code, cost) {
+    var b = baseCost(code);
+    var rec = { p: cost, d: today() };
+    if (b) rec.prev = { p: b.p, d: b.d };
+    S.data.costs[code] = rec;
+  }
+  function shortDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); if (!m) return '';
+    var mon = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'][parseInt(m[2], 10) - 1];
+    return parseInt(m[3], 10) + ' ' + mon + (m[1] !== today().slice(0, 4) ? ' ' + m[1] : '');
+  }
+  // Строка «было → стало» под размером
+  function wasHtml(code, newCost, newPrice) {
+    var b = baseCost(code), oldPrice = S.basePrices ? S.basePrices[code] : null, out = '';
+    if (b) out += 'Kaspi было <b>' + money(b.p) + '</b> · ' + shortDate(b.d);
+    else out += 'Цену Kaspi ещё не вносили';
+    if (newCost > 0 && b) {
+      var d = newCost - b.p, pct = b.p ? Math.round(d / b.p * 1000) / 10 : 0;
+      out += d === 0 ? ' <span class="delta delta--same">= не изменилась</span>'
+        : ' <span class="delta ' + (d > 0 ? 'delta--up' : 'delta--down') + '">' + (d > 0 ? '▲ +' : '▼ −') + money(Math.abs(d)) + ' (' + (d > 0 ? '+' : '−') + String(Math.abs(pct)).replace('.', ',') + '%)</span>';
+    }
+    if (oldPrice != null && newPrice && newPrice !== oldPrice) out += '<br>Клиенту: ' + money(oldPrice) + ' → <b>' + money(newPrice) + '</b>';
+    else if (oldPrice != null) out += '<br>Клиенту сейчас ' + money(oldPrice);
+    return out;
+  }
 
   var STALE_DAYS = 3;
   function ageDays(p) {
@@ -348,10 +382,12 @@
       '</div>' +
       '<div class="pc__row pc__hdr"><span></span><span>Цена Kaspi</span><span>Клиенту</span></div>' +
       p.variants.map(function (v, k) {
-        var c = S.data.costs[v.code];
+        var c = S.data.costs[v.code], b = baseCost(v.code);
+        var cur = c && c !== b && c.d === today() && (!b || c.p !== b.p || c.d !== b.d) ? c.p : '';
         return '<div class="pc__row" data-k="' + k + '"><span class="pc__label">' + esc(p.variants.length > 1 ? v.label : 'Цена') + '</span>' +
-          '<input data-pv="cost" type="number" inputmode="numeric" placeholder="Kaspi ₸" value="' + (c ? c.p : '') + '">' +
-          '<input data-pv="price" type="number" inputmode="numeric" value="' + v.price + '"></div>';
+          '<input data-pv="cost" type="number" inputmode="numeric" placeholder="' + (b ? 'было ' + b.p : 'Kaspi ₸') + '" value="' + cur + '">' +
+          '<input data-pv="price" type="number" inputmode="numeric" value="' + v.price + '"></div>' +
+          '<div class="was" data-was="' + k + '">' + wasHtml(v.code, cur, v.price) + '</div>';
       }).join('') +
     '</div>';
   }
@@ -461,9 +497,10 @@
       p.variants.map(function (v, k) {
         return '<div class="variant-row" data-k="' + k + '">' +
           '<input data-v="label" value="' + esc(v.label) + '" placeholder="180 см">' +
-          '<input data-v="cost" type="number" inputmode="numeric" placeholder="Kaspi ₸" value="' + (v._cost || (S.data.costs[v.code] && S.data.costs[v.code].p) || '') + '">' +
+          '<input data-v="cost" type="number" inputmode="numeric" placeholder="' + (baseCost(v.code) ? 'было ' + baseCost(v.code).p : 'Kaspi ₸') + '" value="' + (v._cost || '') + '">' +
           '<input data-v="price" type="number" inputmode="numeric" value="' + (v.price || '') + '" placeholder="Клиенту ₸">' +
-          '<button type="button" class="icon-x" data-a="var-del" data-k="' + k + '"' + (p.variants.length < 2 ? ' disabled' : '') + '>×</button></div>';
+          '<button type="button" class="icon-x" data-a="var-del" data-k="' + k + '"' + (p.variants.length < 2 ? ' disabled' : '') + '>×</button></div>' +
+          (v.code ? '<div class="was" data-was="' + k + '">' + wasHtml(v.code, v._cost, v.price) + '</div>' : '');
       }).join('') +
       '<button type="button" class="btn btn--ghost btn--small" data-a="var-add">+ Вариант</button>' +
       '<p class="muted" id="codes"></p>' +
@@ -556,7 +593,7 @@
     if (S.editIndex >= 0) forgetPrivate(S.products[S.editIndex], ordered);
     if (p._kaspi) S.data.links[p.id] = p._kaspi; else delete S.data.links[p.id];
     p.variants.forEach(function (v) {
-      if (v._cost) S.data.costs[v.code] = { p: v._cost, d: today() };
+      if (v._cost) setCost(v.code, v._cost);
     });
     if (S.editIndex >= 0) {
       var before = S.products[S.editIndex].images || [];
@@ -699,6 +736,7 @@
     }).then(function () {
       S.origProducts = toJSON(S.products); S.origConfig = toJSON(S.config);
       if (dataText) { S.origDataRaw = dataText; S.origData = JSON.stringify(S.data); S.dataLost = false; }
+      snapshotBase();
       // новые фото теперь лежат в репозитории, но Pages ещё их не отдаёт — оставим превью
       Object.keys(S.files).forEach(function (p) { previewCache[p] = S.files[p].dataUrl; });
       S.files = {}; S.remove = {};
@@ -745,7 +783,10 @@
       var a = el.getAttribute('data-pa');
       if (a === 'back') return showList();
       var card = el.closest('.pc'), p = S.products[Number(card.getAttribute('data-i'))];
-      if (a === 'same') { touchPrice(p); refreshCardAge(card, p); toast('Отмечено: цена актуальна'); }
+      if (a === 'same') {
+        p.variants.forEach(function (v) { var b = baseCost(v.code); if (b) setCost(v.code, b.p); });
+        touchPrice(p); refreshCardAge(card, p); toast('Отмечено: цена актуальна');
+      }
       if (a === 'link') {
         var url = prompt('Вставьте ссылку на этот товар в Kaspi', 'https://kaspi.kz/shop/p/');
         if (url && /^https?:\/\/\S+$/.test(url.trim()) && url.trim() !== 'https://kaspi.kz/shop/p/') {
@@ -761,7 +802,7 @@
       if (kind === 'cost') {
         var cost = parseInt(el.value, 10);
         if (cost > 0) {
-          S.data.costs[v.code] = { p: cost, d: today() };
+          setCost(v.code, cost);
           v.price = withMarkup(cost);
           $('[data-pv="price"]', row).value = v.price;
         } else return;
@@ -769,6 +810,8 @@
         var pr = parseInt(el.value, 10); if (!(pr > 0)) return;
         v.price = pr;
       }
+      var k2 = row.getAttribute('data-k');
+      $('[data-was="' + k2 + '"]', card).innerHTML = wasHtml(v.code, parseInt($('[data-pv="cost"]', row).value, 10) || 0, v.price);
       touchPrice(p); refreshCardAge(card, p);
     });
 
@@ -824,12 +867,20 @@
       var el = e.target;
       if (el.id === 'markup') { localStorage.setItem('adm_markup', el.value); $all('[data-v="cost"]').forEach(recalc); return; }
       if (el.getAttribute('data-v') === 'cost') recalc(el);
+      if (el.getAttribute('data-v') === 'price') updateWas(el.parentNode);
       if (el.id === 'kaspi-url') $('#kaspi-open').setAttribute('href', el.value.trim() || '#');
       if (el.getAttribute('data-v') === 'label' || el.getAttribute('data-f') === 'id') showCodes();
     });
     function recalc(costEl) {
-      var cost = parseFloat(costEl.value);
-      if (cost > 0) costEl.parentNode.querySelector('[data-v="price"]').value = withMarkup(cost);
+      var row = costEl.parentNode, cost = parseFloat(costEl.value);
+      if (cost > 0) row.querySelector('[data-v="price"]').value = withMarkup(cost);
+      updateWas(row);
+    }
+    function updateWas(row) {
+      var k = row.getAttribute('data-k'), was = $('[data-was="' + k + '"]', $('#edit-view'));
+      var v = S.edit && S.edit.variants[Number(k)];
+      if (!was || !v || !v.code) return;
+      was.innerHTML = wasHtml(v.code, parseInt(row.querySelector('[data-v="cost"]').value, 10) || 0, parseInt(row.querySelector('[data-v="price"]').value, 10) || 0);
     }
   }
 
