@@ -114,3 +114,11 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .delta--up { color: #ff7a6b; }
 .delta--down { color: var(--accent); }
 .delta--same { color: var(--muted); }
+
+.calc-box { padding: 12px 14px; }
+.calc-box__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.calc-box__m { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.calc-box__m input { width: 64px; min-height: 36px; padding: 6px 8px; text-align: center; }
+.calc-box__out { margin-top: 8px; font-size: 14px; color: var(--muted); }
+.calc-box__out b { color: var(--accent); font-size: 22px; margin-left: 4px; }
+.calc-box__out span { display: block; font-size: 12px; margin-top: 2px; }

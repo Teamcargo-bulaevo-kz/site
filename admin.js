@@ -325,6 +325,7 @@
     S.edit = null;
     $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#list-view').hidden = false;
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
+    $('#q-markup').value = markup();
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
     var html = '';
     sections().forEach(function (sec) {
@@ -770,6 +771,19 @@
     $('#add-btn').addEventListener('click', function () { openEditor(-1); });
     $('#list').addEventListener('click', function (e) {
       var row = e.target.closest('.row'); if (row) openEditor(Number(row.getAttribute('data-i')));
+    });
+    // Быстрый калькулятор: только цена Kaspi
+    function quickCalc() {
+      var c = parseFloat($('#q-cost').value), out = $('#q-out');
+      if (!(c > 0)) { out.innerHTML = 'Впишите цену с Kaspi — покажу цену для клиента'; return; }
+      var pr = withMarkup(c);
+      out.innerHTML = 'Клиенту: <b>' + money(pr) + '</b><span>ваша наценка ' + money(pr - c) + '</span>';
+    }
+    $('#q-markup').value = markup();
+    $('#q-cost').addEventListener('input', quickCalc);
+    $('#q-markup').addEventListener('input', function () {
+      if (this.value !== '' && !isNaN(parseFloat(this.value))) localStorage.setItem('adm_markup', this.value);
+      quickCalc();
     });
     $('#prices-date').addEventListener('change', function () { S.config.pricesUpdatedAt = this.value; updateSavebar(); });
     $('#save-btn').addEventListener('click', publish);
