@@ -157,7 +157,7 @@
     var p1 = $('#new-pass').value, p2 = $('#new-pass2').value;
     var fail = function (m) { showLogin(m, true); };
     if (!token) return fail('Вставьте ключ GitHub');
-    if (!/^[a-z0-9._-]{2,30}$/.test(name)) return fail('Логин: латинские буквы и цифры, от 2 символов');
+    if (!/^[a-z0-9._-]{2,30}$/.test(name)) return fail(/@/.test(name) ? 'Логин — не почта, а короткое слово латиницей, например maxim (логин виден в файле на GitHub, почту туда лучше не писать)' : 'Логин: латинские буквы и цифры без пробелов, например maxim');
     if (p1.length < 8) return fail('Пароль должен быть не короче 8 символов');
     if (p1 !== p2) return fail('Пароли не совпадают');
     if (!window.crypto || !crypto.subtle) return fail('Этот браузер слишком старый. Откройте админку в Chrome.');
