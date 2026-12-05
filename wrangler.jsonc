@@ -1,6 +1,6 @@
 // Настройка для Cloudflare: сайт — это просто готовые файлы, собирать ничего не нужно.
 {
-  "name": "site",
+  "name": "zakazy",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "."
