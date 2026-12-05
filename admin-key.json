@@ -3,9 +3,9 @@
   "note": "Зашифрованный ключ доступа админки. Без логина и пароля расшифровать нельзя.",
   "users": {
     "lazyshadow777": {
-      "salt": "c/0CJpRloXXAe2Dga1GvsA==",
-      "iv": "YBPJ2THdrI2XkHP5",
-      "ct": "fd+CgwaVZl5wGfWdPZvqnDSGPdY4nWrslbmiHUJ0BalHt8SQ3WljcZ5qo7I+QQ70B/36ce71RAAG5dVyt+jCZjWoG3e4nxX9yeUd6/g1LeIObf/XxYjECNhlHvOv9wKGrYhICILTWoNu55ZMjw==",
+      "salt": "m+7UO2v+/D31Um+dcfHW9w==",
+      "iv": "wQFwaiesMr100vLy",
+      "ct": "fchNtfA817Y1mqNn8XrPvXZVFtER8MO4FwUYnJQyq/6lXUuD4HMkGI4Pofz2rYxvOEeVe1XxpvMrcLf9eyPX1gML2CjykODQYMstmc2TrFTDnFpijnUyapuWECyMJ97hm3bFkes8kwnBNkNWvgyKVimXLwr/FuZob89cjHrAQwW6Tn5Sk/RHac+x/bsHhnjJKUwGZuy2fCRG9H5mapZ7mVkAwdJvHm6ruoANG09qpsyW7g==",
       "iter": 310000
     }
   }
