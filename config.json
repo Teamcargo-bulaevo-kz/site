@@ -1,20 +1,71 @@
 {
   "shopName": "Заказы с доставкой · Булаево",
   "whatsappNumber": "",
+  "kaspiRecipient": "",
   "deliveryDays": "4–5",
+  "freeDeliveryFrom": 5000,
   "pricesUpdatedAt": "2026-12-04",
+  "about": "",
+  "banners": [
+    {
+      "title": "Ёлки к Новому году",
+      "text": "С доставкой в Булаево за 4–5 дней",
+      "emoji": "🎄",
+      "link": "#/c/Новый год"
+    },
+    {
+      "title": "Как заказать",
+      "text": "Выберите товар → WhatsApp → оплата → получение в селе",
+      "emoji": "💬",
+      "link": "#/catalog"
+    },
+    {
+      "title": "Бесплатная доставка",
+      "text": "При заказе от 5 000 ₸",
+      "emoji": "🚚",
+      "link": "#/cart"
+    }
+  ],
   "sections": [
     {
       "name": "Новый год",
-      "prefix": "NG"
+      "prefix": "NG",
+      "icon": "🎄"
     },
     {
       "name": "Инструменты",
-      "prefix": "TL"
+      "prefix": "TL",
+      "icon": "🛠️"
     },
     {
       "name": "Бытовая техника",
-      "prefix": "BT"
+      "prefix": "BT",
+      "icon": "🔌"
+    },
+    {
+      "name": "Для дома",
+      "prefix": "DM",
+      "icon": "🏠"
+    },
+    {
+      "name": "Детям",
+      "prefix": "KD",
+      "icon": "🧸"
+    },
+    {
+      "name": "Авто",
+      "prefix": "AV",
+      "icon": "🚗"
+    },
+    {
+      "name": "Сад и дача",
+      "prefix": "SD",
+      "icon": "🌱"
+    },
+    {
+      "name": "Спорт и отдых",
+      "prefix": "SP",
+      "icon": "⚽"
     }
   ]
 }
