@@ -424,6 +424,7 @@
       before.forEach(function (src) { if ((ordered.images || []).indexOf(src) === -1) dropImage(src); });
       S.products[S.editIndex] = ordered;
     } else S.products.push(ordered);
+    S.edit = null; // черновик закрыт: фото, которые в нём убрали, не загружаем
     updateSavebar();
     toast(S.editIndex >= 0 ? 'Изменено. Не забудьте «Опубликовать»' : 'Товар добавлен. Не забудьте «Опубликовать»');
     showList();
