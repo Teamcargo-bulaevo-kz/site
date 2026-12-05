@@ -17,30 +17,44 @@
 
   <!-- Вход -->
   <section class="wrap" id="login" hidden>
-    <div class="card">
+    <div class="card" id="login-card">
       <h1>Вход</h1>
-      <p class="muted">Админка сохраняет изменения прямо в репозиторий GitHub, и сайт обновляется сам через 1–2 минуты. Для входа нужен ключ доступа GitHub (токен). Как его получить — ниже.</p>
-      <label class="field"><span>Токен GitHub</span>
-        <input id="token" type="password" autocomplete="off" placeholder="github_pat_… или ghp_…">
-      </label>
+      <label class="field"><span>Логин</span><input id="login-name" autocomplete="username" autocapitalize="none"></label>
+      <label class="field"><span>Пароль</span><input id="login-pass" type="password" autocomplete="current-password"></label>
+      <label class="check"><input type="checkbox" id="remember" checked> Запомнить на этом устройстве</label>
+      <button class="btn btn--primary btn--block" id="login-btn" type="button">Войти</button>
+      <p class="error" id="login-error" hidden></p>
+      <button class="bar__link" id="to-setup" type="button" style="margin-top:8px">Первая настройка / сменить пароль</button>
+    </div>
+
+    <!-- Первая настройка: один раз вводим ключ GitHub и придумываем логин и пароль -->
+    <div class="card" id="setup-card" hidden>
+      <h1>Первая настройка</h1>
+      <p class="muted">Делается один раз. Админка запомнит ключ GitHub в зашифрованном виде, и дальше вход будет только по логину и паролю с любого устройства.</p>
+
+      <h2>1. Ключ GitHub</h2>
+      <ol class="steps">
+        <li>Откройте <a id="token-link" href="https://github.com/settings/personal-access-tokens/new?name=admin-site&amp;description=%D0%90%D0%B4%D0%BC%D0%B8%D0%BD%D0%BA%D0%B0%20%D0%BA%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B3%D0%B0&amp;target_name=Teamcargo-bulaevo-kz&amp;expires_in=366&amp;contents=write" target="_blank" rel="noopener">создание ключа на GitHub</a> (войдите в GitHub, если попросит).</li>
+        <li><b>Resource owner</b>: Teamcargo-bulaevo-kz.</li>
+        <li><b>Repository access</b>: Only select repositories → <b>site</b>.</li>
+        <li><b>Permissions</b> → Repository permissions → <b>Contents</b>: Read and write (если уже выбрано — ничего не трогайте).</li>
+        <li>Внизу <b>Generate token</b> → скопируйте ключ (начинается с <code>github_pat_</code>).</li>
+      </ol>
+      <label class="field"><span>Ключ GitHub</span><input id="token" type="password" autocomplete="off" placeholder="github_pat_…"></label>
+
+      <h2>2. Логин и пароль для входа</h2>
+      <label class="field"><span>Логин (латиницей)</span><input id="new-name" autocomplete="username" autocapitalize="none" placeholder="maxim"></label>
+      <label class="field"><span>Пароль (не короче 8 символов)</span><input id="new-pass" type="password" autocomplete="new-password"></label>
+      <label class="field"><span>Пароль ещё раз</span><input id="new-pass2" type="password" autocomplete="new-password"></label>
       <details class="more">
         <summary>Репозиторий (менять не нужно)</summary>
         <label class="field"><span>Владелец / репозиторий</span><input id="repo" value="Teamcargo-bulaevo-kz/site"></label>
         <label class="field"><span>Ветка</span><input id="branch" value="main"></label>
       </details>
-      <button class="btn btn--primary btn--block" id="login-btn" type="button">Войти</button>
-      <p class="error" id="login-error" hidden></p>
-      <details class="more">
-        <summary>Как получить токен (5 минут, один раз)</summary>
-        <ol>
-          <li>Откройте <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
-          <li>Token name: <b>admin-site</b>. Expiration: 1 год.</li>
-          <li>Resource owner: <b>Teamcargo-bulaevo-kz</b>. Repository access: <b>Only select repositories</b> → <b>site</b>.</li>
-          <li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>
-          <li>Generate token, скопируйте и вставьте сюда. Токен хранится только в этом браузере.</li>
-        </ol>
-        <p class="muted">Если организация не принимает такие токены, сделайте classic-токен: <a href="https://github.com/settings/tokens/new" target="_blank" rel="noopener">Tokens (classic)</a>, галочка <b>repo</b>.</p>
-      </details>
+      <button class="btn btn--primary btn--block" id="setup-btn" type="button">Сохранить и войти</button>
+      <p class="error" id="setup-error" hidden></p>
+      <button class="bar__link" id="to-login" type="button" style="margin-top:8px">‹ Назад ко входу</button>
+      <p class="muted">Если GitHub не даёт создать такой ключ, сделайте обычный: <a href="https://github.com/settings/tokens/new?scopes=repo&amp;description=admin-site" target="_blank" rel="noopener">Tokens (classic)</a> → Generate token.</p>
     </div>
   </section>
 

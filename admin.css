@@ -82,3 +82,6 @@ input[type="checkbox"] { width: 22px; min-height: 22px; height: 22px; accent-col
 .savebar span { flex: 1; font-size: 13px; }
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 30; background: #f2f3f5; color: #111; font-weight: 600; padding: 10px 16px; border-radius: 12px; max-width: 92%; text-align: center; }
 @media (max-width: 420px) { .grid2 { grid-template-columns: 1fr; } }
+.steps { padding-left: 20px; margin: 6px 0; font-size: 14px; }
+.steps li { margin: 6px 0; }
+code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }

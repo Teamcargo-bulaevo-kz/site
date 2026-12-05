@@ -69,28 +69,121 @@
 
   /* ---------------- вход ---------------- */
 
-  function showLogin(err) {
+  /* Ключ GitHub хранится в репозитории в файле admin-key.json в зашифрованном виде
+     (AES-GCM, ключ шифрования получается из логина и пароля через PBKDF2).
+     Без пароля из файла ничего не достать. */
+
+  var KEY_FILE = 'admin-key.json';
+  var ITER = 310000;
+
+  function bufToB64(buf) { var s = '', a = new Uint8Array(buf); for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+  function b64ToBuf(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+
+  function deriveKey(login, pass, salt, iter) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(login.toLowerCase() + ':' + pass), 'PBKDF2', false, ['deriveKey'])
+      .then(function (base) {
+        return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: iter, hash: 'SHA-256' },
+          base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      });
+  }
+  function encryptToken(login, pass, token) {
+    var salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+    return deriveKey(login, pass, salt, ITER).then(function (key) {
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, new TextEncoder().encode(token));
+    }).then(function (ct) { return { salt: bufToB64(salt), iv: bufToB64(iv), ct: bufToB64(ct), iter: ITER }; });
+  }
+  function decryptToken(login, pass, rec) {
+    return deriveKey(login, pass, b64ToBuf(rec.salt), rec.iter || ITER).then(function (key) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(rec.iv) }, key, b64ToBuf(rec.ct));
+    }).then(function (buf) { return new TextDecoder().decode(buf); });
+  }
+
+  // Читаем файл с ключами: сначала свежий из GitHub (публичный репозиторий, без токена), иначе с самого сайта
+  function readKeyFile(repo, branch) {
+    return fetch(API + '/repos/' + repo + '/contents/' + KEY_FILE + '?ref=' + encodeURIComponent(branch) + '&t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+      .then(function (d) { return JSON.parse(b64decodeUtf8(d.content)); })
+      .catch(function () {
+        return fetch(KEY_FILE + '?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+      });
+  }
+
+  function showLogin(err, setup) {
     $('#login').hidden = false; $('#list-view').hidden = true; $('#edit-view').hidden = true; $('#logout').hidden = true;
+    $('#login-card').hidden = !!setup; $('#setup-card').hidden = !setup;
     $('#repo').value = localStorage.getItem('adm_repo') || 'Teamcargo-bulaevo-kz/site';
     $('#branch').value = localStorage.getItem('adm_branch') || 'main';
-    var e = $('#login-error'); e.hidden = !err; e.textContent = err || '';
+    var e = $(setup ? '#setup-error' : '#login-error'); e.hidden = !err; e.textContent = err || '';
+  }
+
+  function enter(remember) {
+    var store = remember ? localStorage : sessionStorage;
+    localStorage.removeItem('adm_token'); sessionStorage.removeItem('adm_token');
+    store.setItem('adm_token', S.token);
+    localStorage.setItem('adm_repo', S.repo);
+    localStorage.setItem('adm_branch', S.branch);
+    $('#login').hidden = true; $('#logout').hidden = false;
+    showList();
   }
 
   function login() {
-    S.token = $('#token').value.trim() || S.token;
-    S.repo = $('#repo').value.trim();
-    S.branch = $('#branch').value.trim() || 'main';
-    if (!S.token) return showLogin('Вставьте токен');
-    $('#login-btn').disabled = true;
-    load().then(function () {
-      localStorage.setItem('adm_token', S.token);
-      localStorage.setItem('adm_repo', S.repo);
-      localStorage.setItem('adm_branch', S.branch);
-      $('#login').hidden = true; $('#logout').hidden = false;
-      showList();
+    var name = $('#login-name').value.trim().toLowerCase(), pass = $('#login-pass').value;
+    if (!name || !pass) return showLogin('Введите логин и пароль');
+    if (!window.crypto || !crypto.subtle) return showLogin('Этот браузер слишком старый для входа. Откройте админку в Chrome.');
+    S.repo = $('#repo').value.trim(); S.branch = $('#branch').value.trim() || 'main';
+    var btn = $('#login-btn'); btn.disabled = true; btn.textContent = 'Проверяю…';
+    readKeyFile(S.repo, S.branch).then(function (file) {
+      if (!file || !file.users) throw new Error('Админка ещё не настроена. Нажмите «Первая настройка» ниже.');
+      var rec = file.users[name];
+      if (!rec) throw new Error('Неверный логин или пароль');
+      return decryptToken(name, pass, rec).catch(function () { throw new Error('Неверный логин или пароль'); });
+    }).then(function (token) {
+      S.token = token;
+      return load().catch(function (e) {
+        if (e.status === 401) throw new Error('Ключ GitHub устарел или отозван. Сделайте новый в «Первая настройка / сменить пароль».');
+        throw e;
+      });
+    }).then(function () {
+      $('#login-pass').value = '';
+      enter($('#remember').checked);
     }).catch(function (e) {
       showLogin(e.message);
-    }).then(function () { $('#login-btn').disabled = false; });
+    }).then(function () { btn.disabled = false; btn.textContent = 'Войти'; });
+  }
+
+  function setup() {
+    var token = $('#token').value.trim(), name = $('#new-name').value.trim().toLowerCase();
+    var p1 = $('#new-pass').value, p2 = $('#new-pass2').value;
+    var fail = function (m) { showLogin(m, true); };
+    if (!token) return fail('Вставьте ключ GitHub');
+    if (!/^[a-z0-9._-]{2,30}$/.test(name)) return fail('Логин: латинские буквы и цифры, от 2 символов');
+    if (p1.length < 8) return fail('Пароль должен быть не короче 8 символов');
+    if (p1 !== p2) return fail('Пароли не совпадают');
+    if (!window.crypto || !crypto.subtle) return fail('Этот браузер слишком старый. Откройте админку в Chrome.');
+    S.token = token; S.repo = $('#repo').value.trim(); S.branch = $('#branch').value.trim() || 'main';
+    var btn = $('#setup-btn'); btn.disabled = true; btn.textContent = 'Сохраняю…';
+    var sha = null, file = { v: 1, note: 'Зашифрованный ключ доступа админки. Без логина и пароля расшифровать нельзя.', users: {} };
+    load().then(function () {
+      return gh('GET', '/repos/' + S.repo + '/contents/' + KEY_FILE + '?ref=' + encodeURIComponent(S.branch)).then(function (d) {
+        sha = d.sha;
+        try { var old = JSON.parse(b64decodeUtf8(d.content)); if (old && old.users) file.users = old.users; } catch (e) { /* испорчен — перезапишем */ }
+      }).catch(function (e) { if (e.status !== 404) throw e; });
+    }).then(function () {
+      return encryptToken(name, p1, token);
+    }).then(function (rec) {
+      file.users[name] = rec;
+      var body = { message: 'Админка: настройка входа (' + name + ')', content: b64encodeUtf8(JSON.stringify(file, null, 2) + '\n'), branch: S.branch };
+      if (sha) body.sha = sha;
+      return gh('PUT', '/repos/' + S.repo + '/contents/' + KEY_FILE, body);
+    }).then(function () {
+      $('#token').value = ''; $('#new-pass').value = ''; $('#new-pass2').value = '';
+      $('#login-name').value = name;
+      toast('Готово! Теперь входите по логину «' + name + '» и паролю', 5000);
+      enter(true);
+    }).catch(function (e) {
+      fail(e.status === 401 ? 'Ключ GitHub не подходит. Скопируйте его ещё раз целиком.' : e.message);
+    }).then(function () { btn.disabled = false; btn.textContent = 'Сохранить и войти'; });
   }
 
   function load() {
@@ -473,10 +566,13 @@
 
   function bind() {
     $('#login-btn').addEventListener('click', login);
-    $('#token').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
+    $('#login-pass').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
+    $('#setup-btn').addEventListener('click', setup);
+    $('#to-setup').addEventListener('click', function () { showLogin('', true); });
+    $('#to-login').addEventListener('click', function () { showLogin(''); });
     $('#logout').addEventListener('click', function () {
       if (dirty() && !confirm('Есть неопубликованные изменения. Всё равно выйти?')) return;
-      localStorage.removeItem('adm_token'); S.token = ''; $('#token').value = ''; $('#savebar').hidden = true; showLogin();
+      localStorage.removeItem('adm_token'); sessionStorage.removeItem('adm_token'); S.token = ''; $('#savebar').hidden = true; showLogin();
     });
     $('#filter').addEventListener('input', showList);
     $('#add-btn').addEventListener('click', function () { openEditor(-1); });
@@ -550,11 +646,14 @@
   /* ---------------- старт ---------------- */
 
   bind();
-  S.token = localStorage.getItem('adm_token') || '';
+  S.token = localStorage.getItem('adm_token') || sessionStorage.getItem('adm_token') || '';
   if (S.token) {
     S.repo = localStorage.getItem('adm_repo') || 'Teamcargo-bulaevo-kz/site';
     S.branch = localStorage.getItem('adm_branch') || 'main';
     $('#repo').value = S.repo; $('#branch').value = S.branch;
-    load().then(function () { $('#logout').hidden = false; showList(); }).catch(function (e) { showLogin(e.message); });
+    load().then(function () { $('#logout').hidden = false; showList(); }).catch(function (e) {
+      localStorage.removeItem('adm_token'); sessionStorage.removeItem('adm_token');
+      showLogin(e.status === 401 ? 'Сессия устарела, войдите заново' : e.message);
+    });
   } else showLogin();
 })();
