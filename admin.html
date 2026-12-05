@@ -95,6 +95,21 @@
     <button class="btn btn--primary" id="save-btn" type="button">Опубликовать</button>
   </div>
 
+  <!-- Обрезка фото -->
+  <div class="crop" id="crop" hidden>
+    <div class="crop__box">
+      <b>Фото для карточки</b>
+      <p class="muted">Двигайте пальцем, ползунком — крупнее. Квадрат — так фото будет на сайте.</p>
+      <canvas id="crop-canvas"></canvas>
+      <input id="crop-zoom" type="range" min="0" max="100" value="0">
+      <div class="crop__btns">
+        <button class="btn btn--ghost btn--small" id="crop-fit" type="button">Целиком</button>
+        <button class="btn btn--ghost btn--small" id="crop-skip" type="button">Пропустить</button>
+        <button class="btn btn--primary" id="crop-ok" type="button">Готово</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 
   <script src="admin.js"></script>

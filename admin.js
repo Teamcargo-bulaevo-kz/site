@@ -494,6 +494,10 @@
         '<label class="field" style="margin:0"><span>Наценка, %</span><input id="markup" type="number" inputmode="numeric" value="' + markup() + '"></label>' +
         '<span></span><span class="muted">Цена Kaspi + наценка, округление вверх до 100 ₸</span>' +
       '</div><p>Цена и ссылка Kaspi хранятся зашифрованными, покупатели их не видят.</p></div>' +
+      '<details class="quick"' + (isNew ? ' open' : '') + '><summary>Быстро: размеры и цены Kaspi списком</summary>' +
+        '<textarea id="quick-sizes" placeholder="120 см 3010\n180 см 6350\n210 см 8360"></textarea>' +
+        '<p class="muted">Каждый размер с новой строки: сначала размер, в конце цена Kaspi. Цена клиенту посчитается сама.</p>' +
+        '<button type="button" class="btn btn--small" data-a="quick-fill">Заполнить варианты</button></details>' +
       '<div class="head-labels" style="margin-top:10px"><span>Размер / вариант</span><span>Цена Kaspi</span><span>Цена клиенту *</span><span></span></div>' +
       p.variants.map(function (v, k) {
         return '<div class="variant-row" data-k="' + k + '">' +
@@ -635,26 +639,85 @@
 
   /* ---------------- фото ---------------- */
 
-  function resizeFile(file) {
-    return new Promise(function (resolve, reject) {
+  // «120 см 3010» → {label:'120 см', cost:3010}; пробелы в цене («6 350») допустимы
+  function parseSizes(text) {
+    return String(text || '').split(/\n/).map(function (line) {
+      line = line.replace(/[₸тТ]+\.?\s*$/, '').trim();
+      var m = /^(.*?)[\s:;=—–-]+(\d{1,3}(?:[\s ]\d{3})+|\d+)$/.exec(line);
+      if (!m) return null;
+      var label = m[1].replace(/[\s:;=—–-]+$/, '').trim(), cost = parseInt(m[2].replace(/[\s ]/g, ''), 10);
+      if (/^\d+$/.test(label)) label += ' см';
+      return label && cost > 0 ? { label: label, cost: cost } : null;
+    }).filter(Boolean);
+  }
+
+  // Обрезка фото в квадрат: двигаете пальцем, ползунок — масштаб. Поля заливаются цветом фона фото.
+  function cropFile(file) {
+    return new Promise(function (resolve) {
       var fr = new FileReader();
-      fr.onerror = function () { reject(new Error('Не удалось прочитать файл')); };
+      fr.onerror = function () { toast('Не удалось прочитать файл', 4000); resolve(null); };
       fr.onload = function () {
         var img = new Image();
-        img.onerror = function () { reject(new Error('Этот формат фото не поддерживается, сохраните как JPG')); };
-        img.onload = function () {
-          var max = 800, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
-          var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
-          var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-          ctx.drawImage(img, 0, 0, c.width, c.height);
-          var q = 0.85, url = c.toDataURL('image/jpeg', q);
-          while (url.length * 0.75 > 120 * 1024 && q > 0.5) { q -= 0.07; url = c.toDataURL('image/jpeg', q); }
-          resolve(url);
-        };
+        img.onerror = function () { toast('Этот формат фото не поддерживается, сохраните как JPG', 4000); resolve(null); };
+        img.onload = function () { openCropper(img, resolve); };
         img.src = fr.result;
       };
       fr.readAsDataURL(file);
     });
+  }
+
+  function openCropper(img, done) {
+    var box = $('#crop'), cv = $('#crop-canvas'), zoom = $('#crop-zoom'), ctx = cv.getContext('2d');
+    var W = img.naturalWidth, H = img.naturalHeight, N = 600;
+    cv.width = N; cv.height = N;
+    var contain = N / Math.max(W, H), cover = N / Math.min(W, H);
+    // масштаб и центр кадра в координатах фото
+    var st = { s: contain, cx: W / 2, cy: H / 2 };
+    var probe = document.createElement('canvas'); probe.width = W; probe.height = H;
+    var pctx = probe.getContext('2d'); pctx.drawImage(img, 0, 0);
+    function px(x, y) {
+      x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y)));
+      try { var d = pctx.getImageData(x, y, 1, 1).data; return 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')'; } catch (e) { return '#fff'; }
+    }
+    function bg() {
+      // цвет у края видимой части фото, ближе к середине кадра
+      var half = N / 2 / st.s;
+      if (st.cx - half < 0) return px(0, st.cy);
+      if (st.cy - half < 0) return px(st.cx, 0);
+      if (st.cx + half > W) return px(W - 1, st.cy);
+      return px(st.cx, H - 1);
+    }
+    function draw(c, size) {
+      var k = size / N, x = c.getContext('2d');
+      x.fillStyle = bg(); x.fillRect(0, 0, size, size);
+      x.drawImage(img, (N / 2 - st.cx * st.s) * k, (N / 2 - st.cy * st.s) * k, W * st.s * k, H * st.s * k);
+    }
+    function clampC() {
+      var half = N / 2 / st.s;
+      st.cx = W / 2 <= half ? W / 2 : Math.max(half, Math.min(W - half, st.cx));
+      st.cy = H / 2 <= half ? H / 2 : Math.max(half, Math.min(H - half, st.cy));
+    }
+    function render() { clampC(); draw(cv, N); }
+    zoom.min = 0; zoom.max = 100; zoom.value = 0;
+    zoom.oninput = function () { var t = zoom.value / 100; st.s = contain * Math.pow(cover * 3 / contain, t); render(); };
+    var drag = null;
+    cv.onpointerdown = function (e) { drag = { x: e.clientX, y: e.clientY, cx: st.cx, cy: st.cy }; cv.setPointerCapture(e.pointerId); };
+    cv.onpointermove = function (e) {
+      if (!drag) return;
+      var r = N / cv.getBoundingClientRect().width;
+      st.cx = drag.cx - (e.clientX - drag.x) * r / st.s; st.cy = drag.cy - (e.clientY - drag.y) * r / st.s; render();
+    };
+    cv.onpointerup = cv.onpointercancel = function () { drag = null; };
+    function close(url) { box.hidden = true; zoom.oninput = cv.onpointerdown = cv.onpointermove = null; $('#crop-ok').onclick = $('#crop-skip').onclick = $('#crop-fit').onclick = null; done(url); }
+    $('#crop-fit').onclick = function () { st.s = contain; zoom.value = 0; st.cx = W / 2; st.cy = H / 2; render(); };
+    $('#crop-skip').onclick = function () { close(null); };
+    $('#crop-ok').onclick = function () {
+      var out = document.createElement('canvas'), size = 800; out.width = size; out.height = size; draw(out, size);
+      var q = 0.85, url = out.toDataURL('image/jpeg', q);
+      while (url.length * 0.75 > 140 * 1024 && q > 0.5) { q -= 0.07; url = out.toDataURL('image/jpeg', q); }
+      close(url);
+    };
+    box.hidden = false; render();
   }
 
   function slug(s) {
@@ -667,14 +730,17 @@
     readForm();
     var p = S.edit;
     var files = Array.prototype.slice.call(list, 0, 5 - (p.images || []).length);
-    toast('Обрабатываю фото…', 8000);
-    Promise.all(files.map(resizeFile)).then(function (urls) {
+    var urls = [];
+    files.reduce(function (chain, f) {
+      return chain.then(function () { return cropFile(f); }).then(function (u) { if (u) urls.push(u); });
+    }, Promise.resolve()).then(function () {
+      if (!urls.length) return;
       urls.forEach(function (url, k) {
         var path = 'images/' + slug(p.id + '-' + p.title) + '-' + Date.now().toString(36) + k + '.jpg';
         S.files[path] = { b64: url.split(',')[1], dataUrl: url };
         p.images = (p.images || []).concat(path);
       });
-      toast('Фото добавлено');
+      toast(urls.length > 1 ? 'Фото добавлены' : 'Фото добавлено');
       renderEditor();
     }).catch(function (e) { toast(e.message, 4000); });
   }
@@ -848,6 +914,12 @@
       else if (a === 'var-del') { p.variants.splice(k, 1); renderEditor(); }
       else if (a === 'spec-add') { p.specs[''] = ''; renderEditor(); }
       else if (a === 'spec-del') { var key = Object.keys(p.specs)[n]; delete p.specs[key]; renderEditor(); }
+      else if (a === 'quick-fill') {
+        var rows = parseSizes($('#quick-sizes').value);
+        if (!rows.length) return toast('Не понял список. Пример: 180 см 6350', 4000);
+        p.variants = rows.map(function (r) { return { code: '', label: r.label, price: withMarkup(r.cost), _cost: r.cost }; });
+        fixCodes(p); renderEditor(); toast('Варианты заполнены: ' + rows.length);
+      }
       else if (a === 'apply') applyEdit();
       else if (a === 'dup') {
         var copy = clone(p); copy.id = nextId(p.section); copy.title = p.title + ' (копия)';
