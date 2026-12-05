@@ -1,0 +1,560 @@
+/*
+ * Админка каталога: добавление, редактирование и удаление товаров.
+ * Работает прямо в браузере и сохраняет products.json, config.json и фото
+ * в репозиторий GitHub одним коммитом (через GitHub API и личный токен).
+ * Сайт на GitHub Pages обновляется сам через 1–2 минуты.
+ *
+ * Закупочная цена (цена Kaspi) используется только для расчёта и НИКУДА не сохраняется.
+ */
+(function () {
+  'use strict';
+
+  var API = 'https://api.github.com';
+  var S = {
+    token: '', repo: '', branch: 'main',
+    products: [], config: {},
+    origProducts: '', origConfig: '',
+    files: {},        // path -> {b64, dataUrl}  новые фото
+    remove: {},       // path -> true             фото на удаление
+    edit: null,       // черновик редактируемого товара
+    editIndex: -1     // -1 = новый товар
+  };
+
+  /* ---------------- утилиты ---------------- */
+
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $all(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function money(n) { return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸'; }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function b64encodeUtf8(str) { return btoa(unescape(encodeURIComponent(str))); }
+  function b64decodeUtf8(b64) { return decodeURIComponent(escape(atob(b64.replace(/\s/g, '')))); }
+  function toJSON(o) { return JSON.stringify(o, null, 2) + '\n'; }
+
+  var toastT;
+  function toast(msg, ms) {
+    var t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, ms || 2500);
+  }
+
+  function gh(method, path, body) {
+    return fetch(API + path, {
+      method: method,
+      headers: {
+        'Authorization': 'Bearer ' + S.token,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store'
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var data = null; try { data = t ? JSON.parse(t) : null; } catch (e) { data = t; }
+        if (!r.ok) {
+          var msg = (data && data.message) || ('Ошибка ' + r.status);
+          if (r.status === 401) msg = 'Токен не подходит или устарел';
+          if (r.status === 403 || r.status === 404) msg = 'Нет доступа к репозиторию. Проверьте токен: нужен доступ Contents: Read and write к репозиторию ' + S.repo;
+          var err = new Error(msg); err.status = r.status; throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function getFile(path) {
+    return gh('GET', '/repos/' + S.repo + '/contents/' + path + '?ref=' + encodeURIComponent(S.branch) + '&t=' + Date.now())
+      .then(function (d) { return b64decodeUtf8(d.content); });
+  }
+
+  /* ---------------- вход ---------------- */
+
+  function showLogin(err) {
+    $('#login').hidden = false; $('#list-view').hidden = true; $('#edit-view').hidden = true; $('#logout').hidden = true;
+    $('#repo').value = localStorage.getItem('adm_repo') || 'Teamcargo-bulaevo-kz/site';
+    $('#branch').value = localStorage.getItem('adm_branch') || 'main';
+    var e = $('#login-error'); e.hidden = !err; e.textContent = err || '';
+  }
+
+  function login() {
+    S.token = $('#token').value.trim() || S.token;
+    S.repo = $('#repo').value.trim();
+    S.branch = $('#branch').value.trim() || 'main';
+    if (!S.token) return showLogin('Вставьте токен');
+    $('#login-btn').disabled = true;
+    load().then(function () {
+      localStorage.setItem('adm_token', S.token);
+      localStorage.setItem('adm_repo', S.repo);
+      localStorage.setItem('adm_branch', S.branch);
+      $('#login').hidden = true; $('#logout').hidden = false;
+      showList();
+    }).catch(function (e) {
+      showLogin(e.message);
+    }).then(function () { $('#login-btn').disabled = false; });
+  }
+
+  function load() {
+    return Promise.all([getFile('products.json'), getFile('config.json')]).then(function (r) {
+      S.origProducts = r[0]; S.origConfig = r[1];
+      S.products = JSON.parse(r[0]); S.config = JSON.parse(r[1]);
+      S.files = {}; S.remove = {};
+      updateSavebar();
+    });
+  }
+
+  /* ---------------- список ---------------- */
+
+  function sections() {
+    var list = (S.config.sections || []).map(function (s) { return s.name; });
+    S.products.forEach(function (p) { if (list.indexOf(p.section) === -1) list.push(p.section); });
+    return list;
+  }
+  function sectionCfg(name) { var a = S.config.sections || []; for (var i = 0; i < a.length; i++) if (a[i].name === name) return a[i]; return null; }
+
+  var previewCache = {}; // фото, только что опубликованные: Pages отдаст их через 1–2 минуты
+  function imgSrc(path) { return S.files[path] ? S.files[path].dataUrl : (previewCache[path] || path); }
+
+  function priceRange(p) {
+    var ps = p.variants.map(function (v) { return v.price; });
+    var mn = Math.min.apply(null, ps), mx = Math.max.apply(null, ps);
+    return mn === mx ? money(mn) : money(mn) + ' – ' + money(mx);
+  }
+
+  function showList() {
+    S.edit = null;
+    $('#edit-view').hidden = true; $('#list-view').hidden = false;
+    $('#prices-date').value = S.config.pricesUpdatedAt || '';
+    var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
+    var html = '';
+    sections().forEach(function (sec) {
+      var items = S.products.map(function (p, i) { return { p: p, i: i }; }).filter(function (x) {
+        return x.p.section === sec && (!q || (x.p.title + ' ' + x.p.id).toLowerCase().replace(/ё/g, 'е').indexOf(q) !== -1);
+      });
+      if (!items.length) return;
+      html += '<div class="group-title">' + esc(sec) + ' · ' + items.length + '</div>';
+      items.forEach(function (x) {
+        var p = x.p;
+        html += '<div class="row" data-i="' + x.i + '">' +
+          '<img src="' + esc(imgSrc((p.images || [])[0] || 'favicon.svg')) + '" alt="">' +
+          '<div class="row__body"><div class="row__title">' + esc(p.title) + '</div>' +
+          '<div class="row__meta">' + esc(p.id) + ' · ' + p.variants.length + ' вар. · ' + priceRange(p) +
+          (p.inStock === false ? '<span class="row__flag">нет в наличии</span>' : '') + '</div></div>' +
+          '<span class="muted">›</span></div>';
+      });
+    });
+    $('#list').innerHTML = html || '<p class="muted" style="margin-top:20px">Товаров нет. Нажмите «+ Товар».</p>';
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------------- редактор ---------------- */
+
+  function nextId(section) {
+    var cfg = sectionCfg(section);
+    var prefix = cfg && cfg.prefix ? cfg.prefix : 'XX';
+    var max = 0;
+    S.products.forEach(function (p) {
+      var m = new RegExp('^' + prefix + '-(\\d+)$').exec(p.id);
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    });
+    return prefix + '-' + ('00' + (max + 1)).slice(-3);
+  }
+
+  function codeFor(id, label, n, idx) {
+    if (n < 2) return id;
+    var digits = String(label || '').replace(',', '.').match(/\d+(\.\d+)?/);
+    return id + '-' + (digits ? digits[0].replace('.', '') : String(idx + 1));
+  }
+  function fixCodes(p) {
+    var seen = {};
+    p.variants.forEach(function (v, i) {
+      var c = codeFor(p.id, v.label, p.variants.length, i);
+      while (seen[c]) c += 'x';
+      seen[c] = true; v.code = c;
+    });
+  }
+
+  function markup() { var m = parseFloat(localStorage.getItem('adm_markup')); return isNaN(m) ? 30 : m; }
+  function withMarkup(cost) { return Math.ceil(cost * (1 + markup() / 100) / 100) * 100; }
+
+  function openEditor(i) {
+    S.editIndex = i;
+    if (i >= 0) {
+      S.edit = clone(S.products[i]);
+    } else {
+      var sec = sections()[0] || 'Новый год';
+      S.edit = { id: nextId(sec), section: sec, title: '', description: '', images: [], inStock: true, priceDate: today(),
+        variants: [{ code: '', label: '', price: 0 }], specs: {} };
+    }
+    if (!S.edit.specs) S.edit.specs = {};
+    renderEditor();
+  }
+
+  function renderEditor() {
+    var p = S.edit, isNew = S.editIndex < 0;
+    var secOptions = sections().map(function (s) { return '<option' + (s === p.section ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
+      '<option value="__new">+ Новая категория…</option>';
+    var specKeys = Object.keys(p.specs);
+
+    var html =
+      '<div class="ed-head"><button class="btn btn--ghost btn--small" data-a="back" type="button">‹ Назад</button>' +
+      '<h1>' + (isNew ? 'Новый товар' : 'Редактирование') + '</h1></div>' +
+
+      '<div class="card">' +
+        '<label class="field"><span>Название *</span><input data-f="title" value="' + esc(p.title) + '" placeholder="Ёлка «Метелица» со снегом"></label>' +
+        '<div class="grid2">' +
+          '<label class="field"><span>Категория</span><select data-f="section">' + secOptions + '</select></label>' +
+          '<label class="field"><span>Код товара</span><input data-f="id" value="' + esc(p.id) + '"></label>' +
+        '</div>' +
+        '<div id="new-section" class="grid2" hidden>' +
+          '<label class="field"><span>Название категории</span><input id="ns-name" placeholder="Инструменты"></label>' +
+          '<div class="grid2"><label class="field"><span>Префикс</span><input id="ns-prefix" placeholder="TL" maxlength="3"></label>' +
+          '<label class="field"><span>Иконка</span><input id="ns-icon" placeholder="🛠️"></label></div>' +
+        '</div>' +
+        '<label class="field"><span>Описание</span><textarea data-f="description" placeholder="1–2 предложения">' + esc(p.description || '') + '</textarea></label>' +
+        '<div class="grid2">' +
+          '<label class="check"><input type="checkbox" data-f="inStock"' + (p.inStock !== false ? ' checked' : '') + '> В наличии</label>' +
+          '<label class="field"><span>Метка (Хит, Выгодно; сейчас скрыты на сайте)</span><input data-f="badge" value="' + esc(p.badge || '') + '"></label>' +
+        '</div>' +
+      '</div>' +
+
+      '<h2>Фото (до 5, первое — главное)</h2><div class="imgs">' +
+        (p.images || []).map(function (src, k) {
+          return '<div class="img-item"><img src="' + esc(imgSrc(src)) + '" alt="">' +
+            (k ? '<button type="button" class="left" data-a="img-first" data-k="' + k + '" title="Сделать главным">★</button>' : '') +
+            '<button type="button" data-a="img-del" data-k="' + k + '" title="Убрать">×</button></div>';
+        }).join('') +
+        ((p.images || []).length < 5 ? '<label class="img-add">+ Фото<br>с телефона<input type="file" accept="image/*" multiple data-a="img-add"></label>' : '') +
+      '</div>' +
+      '<p class="muted">Фото само уменьшится до 800 px. Можно также указать путь или ссылку: ' +
+        '<input id="img-url" placeholder="images/elka.jpg или https://…" style="margin-top:6px"></p>' +
+
+      '<h2>Варианты и цены</h2>' +
+      '<div class="calc"><div class="grid3">' +
+        '<label class="field" style="margin:0"><span>Наценка, %</span><input id="markup" type="number" inputmode="numeric" value="' + markup() + '"></label>' +
+        '<span></span><span class="muted">Цена Kaspi + наценка, округление вверх до 100 ₸</span>' +
+      '</div><p>Цена Kaspi нужна только для расчёта и не сохраняется на сайте.</p></div>' +
+      '<div class="head-labels" style="margin-top:10px"><span>Размер / вариант</span><span>Цена Kaspi</span><span>Цена клиенту *</span><span></span></div>' +
+      p.variants.map(function (v, k) {
+        return '<div class="variant-row" data-k="' + k + '">' +
+          '<input data-v="label" value="' + esc(v.label) + '" placeholder="180 см">' +
+          '<input data-v="cost" type="number" inputmode="numeric" placeholder="Kaspi ₸">' +
+          '<input data-v="price" type="number" inputmode="numeric" value="' + (v.price || '') + '" placeholder="Клиенту ₸">' +
+          '<button type="button" class="icon-x" data-a="var-del" data-k="' + k + '"' + (p.variants.length < 2 ? ' disabled' : '') + '>×</button></div>';
+      }).join('') +
+      '<button type="button" class="btn btn--ghost btn--small" data-a="var-add">+ Вариант</button>' +
+      '<p class="muted" id="codes"></p>' +
+      '<label class="field"><span>Дата цены</span><input data-f="priceDate" type="date" value="' + esc(p.priceDate || today()) + '"></label>' +
+
+      '<h2>Характеристики</h2>' +
+      specKeys.map(function (k, n) {
+        return '<div class="spec-row" data-n="' + n + '"><input data-s="k" value="' + esc(k) + '" placeholder="Высота"><input data-s="v" value="' + esc(p.specs[k]) + '" placeholder="180 см">' +
+          '<button type="button" class="icon-x" data-a="spec-del" data-n="' + n + '">×</button></div>';
+      }).join('') +
+      '<button type="button" class="btn btn--ghost btn--small" data-a="spec-add">+ Характеристика</button>' +
+
+      '<div class="card">' +
+        '<button type="button" class="btn btn--primary btn--block" data-a="apply">' + (isNew ? 'Добавить товар' : 'Готово') + '</button>' +
+        (isNew ? '' : '<button type="button" class="btn btn--ghost btn--block" data-a="dup">Копия товара</button>' +
+          '<button type="button" class="btn btn--danger btn--block" data-a="delete">Удалить товар</button>') +
+        '<p class="error" id="ed-error" hidden></p>' +
+        '<p class="muted">Изменения сначала копятся. Чтобы они появились на сайте, нажмите «Опубликовать» внизу.</p>' +
+      '</div>';
+
+    var box = $('#edit-view');
+    box.innerHTML = html; box.hidden = false; $('#list-view').hidden = true;
+    showCodes();
+  }
+
+  // Считываем форму в черновик (без перерисовки, чтобы не сбивать ввод)
+  function readForm() {
+    var p = S.edit, box = $('#edit-view');
+    $all('[data-f]', box).forEach(function (el) {
+      var f = el.getAttribute('data-f');
+      if (f === 'inStock') p.inStock = el.checked;
+      else if (f === 'section') { if (el.value !== '__new') p.section = el.value; }
+      else p[f] = el.value.trim();
+    });
+    if (!p.badge) delete p.badge;
+    if (!p.description) delete p.description;
+    $all('.variant-row', box).forEach(function (row) {
+      var v = p.variants[Number(row.getAttribute('data-k'))];
+      v.label = $('[data-v="label"]', row).value.trim();
+      v.price = parseInt($('[data-v="price"]', row).value, 10) || 0;
+    });
+    var specs = {};
+    $all('.spec-row', box).forEach(function (row) {
+      var k = $('[data-s="k"]', row).value.trim(), v = $('[data-s="v"]', row).value.trim();
+      if (k) specs[k] = v;
+    });
+    p.specs = specs;
+    fixCodes(p);
+  }
+
+  function showCodes() {
+    readForm();
+    var el = $('#codes');
+    if (el) el.textContent = 'Коды для WhatsApp: ' + S.edit.variants.map(function (v) { return v.code; }).join(', ');
+  }
+
+  function validate(p) {
+    if (!p.title) return 'Укажите название';
+    if (!/^[A-Za-z0-9-]+$/.test(p.id)) return 'Код товара: только латиница, цифры и дефис (например NG-009)';
+    for (var i = 0; i < S.products.length; i++) if (i !== S.editIndex && S.products[i].id === p.id) return 'Код ' + p.id + ' уже занят другим товаром';
+    if (!p.variants.length) return 'Нужен хотя бы один вариант';
+    for (var k = 0; k < p.variants.length; k++) {
+      if (p.variants.length > 1 && !p.variants[k].label) return 'У каждого варианта нужен размер или название';
+      if (!(p.variants[k].price > 0)) return 'Укажите цену клиенту для всех вариантов';
+    }
+    if (!p.images || !p.images.length) return 'Добавьте хотя бы одно фото';
+    return '';
+  }
+
+  function applyEdit() {
+    readForm();
+    var p = S.edit;
+    // новая категория
+    if ($('select[data-f="section"]').value === '__new') {
+      var name = $('#ns-name').value.trim(), prefix = $('#ns-prefix').value.trim().toUpperCase(), icon = $('#ns-icon').value.trim() || '🛍️';
+      if (!name || !/^[A-Z]{2,3}$/.test(prefix)) return edError('Новая категория: укажите название и префикс из 2–3 латинских букв');
+      S.config.sections = S.config.sections || [];
+      if (!sectionCfg(name)) S.config.sections.push({ name: name, prefix: prefix, icon: icon });
+      p.section = name;
+    }
+    if (p.variants.length === 1 && !p.variants[0].label) p.variants[0].label = 'Шт';
+    fixCodes(p);
+    var err = validate(p);
+    if (err) return edError(err);
+    if (!p.specs || !Object.keys(p.specs).length) delete p.specs;
+    var ordered = orderKeys(p);
+    if (S.editIndex >= 0) {
+      var before = S.products[S.editIndex].images || [];
+      before.forEach(function (src) { if ((ordered.images || []).indexOf(src) === -1) dropImage(src); });
+      S.products[S.editIndex] = ordered;
+    } else S.products.push(ordered);
+    updateSavebar();
+    toast(S.editIndex >= 0 ? 'Изменено. Не забудьте «Опубликовать»' : 'Товар добавлен. Не забудьте «Опубликовать»');
+    showList();
+  }
+
+  function orderKeys(p) {
+    var o = {};
+    ['id', 'section', 'title', 'description', 'images', 'badge', 'inStock', 'priceDate', 'specs', 'variants'].forEach(function (k) { if (p[k] !== undefined) o[k] = p[k]; });
+    o.variants = p.variants.map(function (v) { return { code: v.code, label: v.label, price: v.price }; });
+    return o;
+  }
+
+  function edError(msg) { var e = $('#ed-error'); e.textContent = msg; e.hidden = false; e.scrollIntoView({ block: 'center' }); }
+
+  function usedElsewhere(path) {
+    return S.products.some(function (q, i) { return i !== S.editIndex && (q.images || []).indexOf(path) !== -1; });
+  }
+  // Файл фото удаляем из репозитория, только если им больше не пользуется ни один товар
+  function dropImage(path) {
+    if (S.files[path]) { delete S.files[path]; return; }
+    if (/^images\//.test(path) && !usedElsewhere(path)) S.remove[path] = true;
+  }
+
+  /* ---------------- фото ---------------- */
+
+  function resizeFile(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onerror = function () { reject(new Error('Не удалось прочитать файл')); };
+      fr.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('Этот формат фото не поддерживается, сохраните как JPG')); };
+        img.onload = function () {
+          var max = 800, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+          var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+          var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          var q = 0.85, url = c.toDataURL('image/jpeg', q);
+          while (url.length * 0.75 > 120 * 1024 && q > 0.5) { q -= 0.07; url = c.toDataURL('image/jpeg', q); }
+          resolve(url);
+        };
+        img.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function slug(s) {
+    var map = { а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'c',ч:'ch',ш:'sh',щ:'sch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya' };
+    return String(s).toLowerCase().split('').map(function (ch) { return map[ch] !== undefined ? map[ch] : ch; }).join('')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'foto';
+  }
+
+  function addFiles(list) {
+    readForm();
+    var p = S.edit;
+    var files = Array.prototype.slice.call(list, 0, 5 - (p.images || []).length);
+    toast('Обрабатываю фото…', 8000);
+    Promise.all(files.map(resizeFile)).then(function (urls) {
+      urls.forEach(function (url, k) {
+        var path = 'images/' + slug(p.id + '-' + p.title) + '-' + Date.now().toString(36) + k + '.jpg';
+        S.files[path] = { b64: url.split(',')[1], dataUrl: url };
+        p.images = (p.images || []).concat(path);
+      });
+      toast('Фото добавлено');
+      renderEditor();
+    }).catch(function (e) { toast(e.message, 4000); });
+  }
+
+  /* ---------------- публикация ---------------- */
+
+  function dirty() {
+    return toJSON(S.products) !== S.origProducts || toJSON(S.config) !== S.origConfig ||
+      Object.keys(S.files).length > 0 || Object.keys(S.remove).length > 0;
+  }
+  function updateSavebar() {
+    // фото, которое снова используется, не удаляем
+    Object.keys(S.remove).forEach(function (path) {
+      if (S.products.some(function (q) { return (q.images || []).indexOf(path) !== -1; })) delete S.remove[path];
+    });
+    // фото, которые в итоге никто не использует, не загружаем
+    Object.keys(S.files).forEach(function (path) {
+      var used = S.products.some(function (q) { return (q.images || []).indexOf(path) !== -1; }) ||
+        (S.edit && (S.edit.images || []).indexOf(path) !== -1);
+      if (!used) delete S.files[path];
+    });
+    $('#savebar').hidden = !dirty();
+  }
+
+  function publish() {
+    var btn = $('#save-btn'); btn.disabled = true; btn.textContent = 'Публикую…';
+    var base, baseTree;
+    var ref = '/repos/' + S.repo + '/git';
+    // проверяем, что файлы на GitHub не меняли с момента загрузки
+    Promise.all([getFile('products.json'), getFile('config.json')]).then(function (r) {
+      if (r[0] !== S.origProducts || r[1] !== S.origConfig) {
+        throw new Error('Товары изменились на GitHub (кто-то сохранил раньше). Нажмите «Отменить», чтобы загрузить свежую версию, и повторите правки.');
+      }
+      return gh('GET', ref + '/ref/heads/' + encodeURIComponent(S.branch));
+    }).then(function (r) {
+      base = r.object.sha;
+      return gh('GET', ref + '/commits/' + base);
+    }).then(function (c) {
+      baseTree = c.tree.sha;
+      var blobs = [];
+      if (toJSON(S.products) !== S.origProducts) blobs.push({ path: 'products.json', content: b64encodeUtf8(toJSON(S.products)) });
+      if (toJSON(S.config) !== S.origConfig) blobs.push({ path: 'config.json', content: b64encodeUtf8(toJSON(S.config)) });
+      Object.keys(S.files).forEach(function (path) { blobs.push({ path: path, content: S.files[path].b64 }); });
+      return Promise.all(blobs.map(function (b) {
+        return gh('POST', ref + '/blobs', { content: b.content, encoding: 'base64' }).then(function (r) {
+          return { path: b.path, mode: '100644', type: 'blob', sha: r.sha };
+        });
+      }));
+    }).then(function (tree) {
+      Object.keys(S.remove).forEach(function (path) { tree.push({ path: path, mode: '100644', type: 'blob', sha: null }); });
+      return gh('POST', ref + '/trees', { base_tree: baseTree, tree: tree });
+    }).then(function (t) {
+      return gh('POST', ref + '/commits', { message: 'Админка: обновление каталога (' + S.products.length + ' товаров)', tree: t.sha, parents: [base] });
+    }).then(function (c) {
+      return gh('PATCH', ref + '/refs/heads/' + encodeURIComponent(S.branch), { sha: c.sha });
+    }).then(function () {
+      S.origProducts = toJSON(S.products); S.origConfig = toJSON(S.config);
+      // новые фото теперь лежат в репозитории, но Pages ещё их не отдаёт — оставим превью
+      Object.keys(S.files).forEach(function (p) { previewCache[p] = S.files[p].dataUrl; });
+      S.files = {}; S.remove = {};
+      updateSavebar();
+      toast('Опубликовано! Сайт обновится через 1–2 минуты', 5000);
+      showList();
+    }).catch(function (e) {
+      toast(e.message, 7000);
+    }).then(function () { btn.disabled = false; btn.textContent = 'Опубликовать'; });
+  }
+
+  function discard() {
+    if (!confirm('Отменить все неопубликованные изменения?')) return;
+    load().then(showList).catch(function (e) { toast(e.message, 5000); });
+  }
+
+  /* ---------------- события ---------------- */
+
+  function bind() {
+    $('#login-btn').addEventListener('click', login);
+    $('#token').addEventListener('keydown', function (e) { if (e.key === 'Enter') login(); });
+    $('#logout').addEventListener('click', function () {
+      if (dirty() && !confirm('Есть неопубликованные изменения. Всё равно выйти?')) return;
+      localStorage.removeItem('adm_token'); S.token = ''; $('#token').value = ''; $('#savebar').hidden = true; showLogin();
+    });
+    $('#filter').addEventListener('input', showList);
+    $('#add-btn').addEventListener('click', function () { openEditor(-1); });
+    $('#list').addEventListener('click', function (e) {
+      var row = e.target.closest('.row'); if (row) openEditor(Number(row.getAttribute('data-i')));
+    });
+    $('#prices-date').addEventListener('change', function () { S.config.pricesUpdatedAt = this.value; updateSavebar(); });
+    $('#save-btn').addEventListener('click', publish);
+    $('#discard-btn').addEventListener('click', discard);
+    window.addEventListener('beforeunload', function (e) { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+    var ed = $('#edit-view');
+    ed.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-a]'); if (!el) return;
+      var a = el.getAttribute('data-a');
+      if (a === 'img-add') return;
+      readForm();
+      var p = S.edit, k = Number(el.getAttribute('data-k')), n = Number(el.getAttribute('data-n'));
+      if (a === 'back') {
+        // фото, добавленные в отменённом черновике, не нужны
+        var orig = S.editIndex >= 0 ? S.products[S.editIndex].images || [] : [];
+        (p.images || []).forEach(function (src) { if (orig.indexOf(src) === -1 && S.files[src]) delete S.files[src]; });
+        S.edit = null; updateSavebar(); showList();
+      }
+      else if (a === 'img-del') { p.images.splice(k, 1); renderEditor(); } // сам файл удалится при «Готово»
+      else if (a === 'img-first') { p.images.unshift(p.images.splice(k, 1)[0]); renderEditor(); }
+      else if (a === 'var-add') { p.variants.push({ code: '', label: '', price: 0 }); renderEditor(); }
+      else if (a === 'var-del') { p.variants.splice(k, 1); renderEditor(); }
+      else if (a === 'spec-add') { p.specs[''] = ''; renderEditor(); }
+      else if (a === 'spec-del') { var key = Object.keys(p.specs)[n]; delete p.specs[key]; renderEditor(); }
+      else if (a === 'apply') applyEdit();
+      else if (a === 'dup') {
+        var copy = clone(p); copy.id = nextId(p.section); copy.title = p.title + ' (копия)';
+        S.editIndex = -1; S.edit = copy; fixCodes(copy); renderEditor(); toast('Это копия. Измените и нажмите «Добавить товар»');
+      }
+      else if (a === 'delete') {
+        if (!confirm('Удалить «' + p.title + '»?')) return;
+        var removed = S.products.splice(S.editIndex, 1)[0];
+        S.editIndex = -1;
+        (removed.images || []).forEach(dropImage);
+        updateSavebar(); toast('Товар удалён. Не забудьте «Опубликовать»'); showList();
+      }
+    });
+    ed.addEventListener('change', function (e) {
+      var el = e.target;
+      if (el.getAttribute('data-a') === 'img-add' && el.files.length) return addFiles(el.files);
+      if (el.getAttribute('data-f') === 'section') {
+        $('#new-section').hidden = el.value !== '__new';
+        if (el.value !== '__new' && S.editIndex < 0) { S.edit.section = el.value; $('[data-f="id"]').value = nextId(el.value); }
+        if (el.value === '__new') $('#ns-name').focus();
+      }
+      if (el.id === 'img-url' && el.value.trim()) {
+        readForm(); S.edit.images = (S.edit.images || []).concat(el.value.trim()); renderEditor();
+      }
+      if (el.id === 'ns-prefix' && S.editIndex < 0) {
+        var pre = el.value.trim().toUpperCase(); if (/^[A-Z]{2,3}$/.test(pre)) $('[data-f="id"]').value = pre + '-001';
+      }
+    });
+    ed.addEventListener('input', function (e) {
+      var el = e.target;
+      if (el.id === 'markup') { localStorage.setItem('adm_markup', el.value); $all('[data-v="cost"]').forEach(recalc); return; }
+      if (el.getAttribute('data-v') === 'cost') recalc(el);
+      if (el.getAttribute('data-v') === 'label' || el.getAttribute('data-f') === 'id') showCodes();
+    });
+    function recalc(costEl) {
+      var cost = parseFloat(costEl.value);
+      if (cost > 0) costEl.parentNode.querySelector('[data-v="price"]').value = withMarkup(cost);
+    }
+  }
+
+  /* ---------------- старт ---------------- */
+
+  bind();
+  S.token = localStorage.getItem('adm_token') || '';
+  if (S.token) {
+    S.repo = localStorage.getItem('adm_repo') || 'Teamcargo-bulaevo-kz/site';
+    S.branch = localStorage.getItem('adm_branch') || 'main';
+    $('#repo').value = S.repo; $('#branch').value = S.branch;
+    load().then(function () { $('#logout').hidden = false; showList(); }).catch(function (e) { showLogin(e.message); });
+  } else showLogin();
+})();

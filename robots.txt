@@ -1,0 +1,3 @@
+User-agent: *
+Disallow: /site/admin.html
+Disallow: /admin.html

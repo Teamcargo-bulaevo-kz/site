@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Админка · Заказы Булаево</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="bar__title">Админка <span>· товары</span></div>
+    <a class="bar__link" href="./" target="_blank" rel="noopener">Сайт ↗</a>
+    <button class="bar__link" id="logout" type="button" hidden>Выйти</button>
+  </header>
+
+  <!-- Вход -->
+  <section class="wrap" id="login" hidden>
+    <div class="card">
+      <h1>Вход</h1>
+      <p class="muted">Админка сохраняет изменения прямо в репозиторий GitHub, и сайт обновляется сам через 1–2 минуты. Для входа нужен ключ доступа GitHub (токен). Как его получить — ниже.</p>
+      <label class="field"><span>Токен GitHub</span>
+        <input id="token" type="password" autocomplete="off" placeholder="github_pat_… или ghp_…">
+      </label>
+      <details class="more">
+        <summary>Репозиторий (менять не нужно)</summary>
+        <label class="field"><span>Владелец / репозиторий</span><input id="repo" value="Teamcargo-bulaevo-kz/site"></label>
+        <label class="field"><span>Ветка</span><input id="branch" value="main"></label>
+      </details>
+      <button class="btn btn--primary btn--block" id="login-btn" type="button">Войти</button>
+      <p class="error" id="login-error" hidden></p>
+      <details class="more">
+        <summary>Как получить токен (5 минут, один раз)</summary>
+        <ol>
+          <li>Откройте <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
+          <li>Token name: <b>admin-site</b>. Expiration: 1 год.</li>
+          <li>Resource owner: <b>Teamcargo-bulaevo-kz</b>. Repository access: <b>Only select repositories</b> → <b>site</b>.</li>
+          <li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>
+          <li>Generate token, скопируйте и вставьте сюда. Токен хранится только в этом браузере.</li>
+        </ol>
+        <p class="muted">Если организация не принимает такие токены, сделайте classic-токен: <a href="https://github.com/settings/tokens/new" target="_blank" rel="noopener">Tokens (classic)</a>, галочка <b>repo</b>.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- Список товаров -->
+  <section class="wrap" id="list-view" hidden>
+    <div class="toolbar">
+      <input id="filter" type="search" placeholder="Найти товар" autocomplete="off">
+      <button class="btn btn--primary" id="add-btn" type="button">+ Товар</button>
+    </div>
+    <div class="settings card">
+      <label class="field field--inline"><span>Цены обновлены</span><input id="prices-date" type="date"></label>
+    </div>
+    <div id="list"></div>
+  </section>
+
+  <!-- Редактор товара -->
+  <section class="wrap" id="edit-view" hidden></section>
+
+  <!-- Панель сохранения -->
+  <div class="savebar" id="savebar" hidden>
+    <span id="save-info">Есть несохранённые изменения</span>
+    <button class="btn btn--ghost" id="discard-btn" type="button">Отменить</button>
+    <button class="btn btn--primary" id="save-btn" type="button">Опубликовать</button>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="admin.js"></script>
+</body>
+</html>
