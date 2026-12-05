@@ -96,6 +96,10 @@
   function variantName(p, v) { return p.title + (p.variants.length > 1 ? ', ' + v.label : ''); }
   function sectionInfo(name) { for (var i = 0; i < sectionsList.length; i++) if (sectionsList[i].name === name) return sectionsList[i]; return null; }
   function sectionHref(name) { return '#/c/' + encodeURIComponent(name); }
+  // Скрытые блоки включаются в config.json → show: {info, badges, favorites}
+  function F(name) { return !!(config.show && config.show[name] === true); }
+  function badgeHtml(p) { return F('badges') && p.badge ? '<span class="badge">' + esc(p.badge) + '</span>' : ''; }
+
   function isFav(id) { return fav.indexOf(id) !== -1; }
 
   function buildSections() {
@@ -182,6 +186,7 @@
   /* ================= куски разметки ================= */
 
   function favBtn(p) {
+    if (!F('favorites')) return '';
     return '<button type="button" class="fav-btn" data-action="fav" data-id="' + esc(p.id) + '" aria-pressed="' + isFav(p.id) + '" aria-label="В избранное">' + ICON.heart + '</button>';
   }
 
@@ -189,14 +194,14 @@
     var img = (p.images && p.images[0]) || 'favicon.svg';
     return '<div class="pcard">' +
       '<a class="pcard__img" href="#/p/' + encodeURIComponent(p.id) + '">' +
-        (p.badge ? '<span class="badge">' + esc(p.badge) + '</span>' : '') +
+        badgeHtml(p) +
         '<img src="' + esc(img) + '" alt="' + esc(p.title) + '" width="800" height="800" loading="lazy" decoding="async">' +
       '</a>' + favBtn(p) +
       '<a class="pcard__body" href="#/p/' + encodeURIComponent(p.id) + '">' +
         '<span class="pcard__price">' + (hasRange(p) ? '<small>от</small>' : '') + priceHtml(minPrice(p)) + '</span>' +
         '<span class="pcard__title">' + esc(p.title) + '</span>' +
         (p.inStock === false ? '<span class="pcard__out">Нет в наличии</span>'
-          : '<span class="pcard__meta">Доставка ' + esc(config.deliveryDays || '4–5') + ' дн.</span>') +
+          : (F('info') ? '<span class="pcard__meta">Доставка ' + esc(config.deliveryDays || '4–5') + ' дн.</span>' : '')) +
       '</a>' +
     '</div>';
   }
@@ -253,10 +258,10 @@
         '<a class="section__link" href="' + sectionHref(s.name) + '">Все ' + s.count + '</a></div>' + gridHtml(list.slice(0, 10)) + '</section>';
     });
 
-    html += '<section class="section"><div class="section__head"><h2 class="section__title">Информация</h2></div><div class="faq">' +
+    if (F('info')) html += '<section class="section"><div class="section__head"><h2 class="section__title">Информация</h2></div><div class="faq">' +
       infoTexts().map(function (t) { return '<details><summary>' + t[0] + '</summary><p>' + t[1] + '</p></details>'; }).join('') +
       '</div></section>';
-    html += '<p class="footer-note">Цены обновлены ' + esc(dateLong(config.pricesUpdatedAt)) + '<br>Оплаты на сайте нет — заказ оформляется в WhatsApp</p>';
+    html += '<p class="footer-note">Цены обновлены ' + esc(dateLong(config.pricesUpdatedAt)) + '</p>';
     return { html: html + '</div>', search: true };
   }
 
@@ -303,7 +308,7 @@
     var sel = selected[p.id] || 0;
     var imgs = (p.images && p.images.length ? p.images : ['favicon.svg']).slice(0, 5);
     var html = '<div class="wrap product">' +
-      '<div class="gallery">' + (p.badge ? '<span class="badge">' + esc(p.badge) + '</span>' : '') + favBtn(p) +
+      '<div class="gallery">' + badgeHtml(p) + favBtn(p) +
         '<div class="gallery__track" id="gallery-track">' + imgs.map(function (src, i) {
           return '<img src="' + esc(src) + '" alt="' + esc(p.title) + (imgs.length > 1 ? ', фото ' + (i + 1) : '') + '" width="800" height="800"' + (i ? ' loading="lazy"' : '') + '>';
         }).join('') + '</div>' +
@@ -325,7 +330,7 @@
     }
 
     var free = Number(config.freeDeliveryFrom) || 0;
-    html += '<div class="block info-rows">' +
+    if (F('info')) html += '<div class="block info-rows">' +
       '<div class="info-row"><span class="info-row__icon">🚚</span><div><b>Доставка в Булаево</b><span>' + esc(config.deliveryDays || '4–5') + ' дней после оплаты, о приезде сообщу в WhatsApp</span></div></div>' +
       '<div class="info-row"><span class="info-row__icon">💳</span><div><b>Оплата переводом</b><span>Реквизиты только лично в WhatsApp. На сайте карту вводить не нужно</span></div></div>' +
       '<div class="info-row"><span class="info-row__icon">↩️</span><div><b>Возврат 14 дней</b><span>Если товар не использован, сохранены упаковка и этикетки</span></div></div>' +
@@ -337,14 +342,14 @@
     html += '<div class="tabs" role="tablist">' +
         '<button type="button" role="tab" data-action="tab" data-tab="desc" aria-selected="true">Описание</button>' +
         '<button type="button" role="tab" data-action="tab" data-tab="specs" aria-selected="false">Характеристики</button>' +
-        '<button type="button" role="tab" data-action="tab" data-tab="terms" aria-selected="false">Доставка и оплата</button>' +
+        (F('info') ? '<button type="button" role="tab" data-action="tab" data-tab="terms" aria-selected="false">Доставка и оплата</button>' : '') +
       '</div>' +
       '<div class="tabpanel" data-panel="desc"><p>' + (p.description ? esc(p.description) : '<span style="color:var(--muted)">Описание скоро появится. Задайте вопрос в WhatsApp.</span>') + '</p></div>' +
       '<div class="tabpanel" data-panel="specs" hidden><table class="specs">' +
         (specRows || '<tr><td>Код товара</td><td>' + esc(p.id) + '</td></tr>' +
           (p.variants.length > 1 ? '<tr><td>' + esc(p.variantTitle || 'Размер') + '</td><td>' + p.variants.map(function (x) { return esc(x.label); }).join(', ') + '</td></tr>' : '')) +
       '</table></div>' +
-      '<div class="tabpanel" data-panel="terms" hidden>' + infoTexts().slice(0, 4).map(function (t) { return '<p><b>' + t[0] + '.</b> ' + t[1] + '</p>'; }).join('') + '</div>';
+      (F('info') ? '<div class="tabpanel" data-panel="terms" hidden>' + infoTexts().slice(0, 4).map(function (t) { return '<p><b>' + t[0] + '.</b> ' + t[1] + '</p>'; }).join('') + '</div>' : '');
 
     var similar = popular(products.filter(function (x) { return x.section === p.section && x.id !== p.id; })).slice(0, 6);
     if (similar.length) {
@@ -365,7 +370,7 @@
     var free = Number(config.freeDeliveryFrom) || 0;
     $('#p-price').innerHTML = priceHtml(v.price);
     $('#p-code').textContent = v.code;
-    $('#p-hint').hidden = !(free && v.price < free);
+    if ($('#p-hint')) $('#p-hint').hidden = !(free && v.price < free);
     $('#p-order').setAttribute('href', waUrl(orderText(p, v)));
     $all('.variant[data-id="' + p.id + '"]').forEach(function (b) { b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-i')) === (selected[p.id] || 0))); });
   }
@@ -401,11 +406,11 @@
     }).join('');
     html += '<div class="summary">' +
       '<div class="summary__row"><span>Товары, ' + cartQty(lines) + ' шт</span><span>' + priceHtml(total) + '</span></div>' +
-      '<div class="summary__row"><span>Доставка до Булаево</span><span>' + (free && total < free ? 'уточним в чате' : 'бесплатно') + '</span></div>' +
+      (F('info') ? '<div class="summary__row"><span>Доставка до Булаево</span><span>' + (free && total < free ? 'уточним в чате' : 'бесплатно') + '</span></div>' : '') +
       '<div class="summary__total"><span>Итого</span><span>' + priceHtml(total) + '</span></div>' +
       '<a class="btn btn--primary btn--block" href="' + esc(waUrl(cartText(lines))) + '" target="_blank" rel="noopener">' + ICON.wa + 'Оформить в WhatsApp</a>' +
-      (free && total < free ? '<p class="summary__note" style="color:var(--gold)">Добавьте товаров ещё на ' + priceHtml(free - total) + ', и доставка будет бесплатной.</p>' : '') +
-      '<p class="summary__note">Оплата на сайте не нужна. Откроется WhatsApp с готовым списком: отправьте его, я подтвержу наличие и пришлю реквизиты.</p>' +
+      (F('info') && free && total < free ? '<p class="summary__note" style="color:var(--gold)">Добавьте товаров ещё на ' + priceHtml(free - total) + ', и доставка будет бесплатной.</p>' : '') +
+      '<p class="summary__note">Откроется WhatsApp с готовым списком товаров. Отправьте его, и я подтвержу заказ.</p>' +
       '<button type="button" class="link-btn" data-action="clear">Очистить корзину</button>' +
       '</div></div>';
     return { html: html, title: 'Корзина', search: false, tab: 'cart' };
@@ -444,7 +449,7 @@
     else if (seg === 'c') v = viewCategory(arg);
     else if (seg === 'search') v = viewSearch(arg);
     else if (seg === 'p') v = viewProduct(arg);
-    else if (seg === 'fav') v = viewFav();
+    else if (seg === 'fav' && F('favorites')) v = viewFav();
     else if (seg === 'cart') v = viewCart();
     else v = viewNotFound();
 
@@ -554,6 +559,12 @@
       if (err) return fatal();
       config = cfg || {};
       showWarning();
+      if (F('favorites')) {
+        var t = document.createElement('a');
+        t.className = 'tab'; t.href = '#/fav'; t.setAttribute('data-tab', 'fav');
+        t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.4 10.6 20C5.4 15.4 2 12.3 2 8.5A5.4 5.4 0 0 1 7.5 3 6 6 0 0 1 12 5.1 6 6 0 0 1 16.5 3 5.4 5.4 0 0 1 22 8.5c0 3.8-3.4 6.9-8.6 11.5z"/></svg><span>Избранное</span>';
+        $('#tabbar').insertBefore(t, $('.tab[data-tab="cart"]'));
+      }
       $all('.js-wa-general').forEach(function (a) { a.setAttribute('href', waUrl('Здравствуйте! Пишу с сайта.')); });
       loadJSON('products.json', function (err2, list) {
         if (err2) return fatal();
