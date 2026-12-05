@@ -47,6 +47,12 @@
       <label class="field"><span>Пароль (не короче 8 символов)</span><input id="new-pass" type="password" autocomplete="new-password"></label>
       <label class="field"><span>Пароль ещё раз</span><input id="new-pass2" type="password" autocomplete="new-password"></label>
       <details class="more">
+        <summary>Уже настраивали раньше? (чтобы сохранить ссылки и цены Kaspi)</summary>
+        <p class="muted">Укажите прежний логин и пароль. Если не помните — оставьте пустым: вход настроится, а ссылки Kaspi нужно будет вписать заново.</p>
+        <label class="field"><span>Прежний логин</span><input id="old-name" autocomplete="off" autocapitalize="none"></label>
+        <label class="field"><span>Прежний пароль</span><input id="old-pass" type="password" autocomplete="off"></label>
+      </details>
+      <details class="more">
         <summary>Репозиторий (менять не нужно)</summary>
         <label class="field"><span>Владелец / репозиторий</span><input id="repo" value="Teamcargo-bulaevo-kz/site"></label>
         <label class="field"><span>Ветка</span><input id="branch" value="main"></label>
@@ -64,11 +70,15 @@
       <input id="filter" type="search" placeholder="Найти товар" autocomplete="off">
       <button class="btn btn--primary" id="add-btn" type="button">+ Товар</button>
     </div>
+    <button class="btn btn--block btn--prices" id="prices-btn" type="button">Обновить цены</button>
     <div class="settings card">
       <label class="field field--inline"><span>Цены обновлены</span><input id="prices-date" type="date"></label>
     </div>
     <div id="list"></div>
   </section>
+
+  <!-- Быстрое обновление цен -->
+  <section class="wrap" id="prices-view" hidden></section>
 
   <!-- Редактор товара -->
   <section class="wrap" id="edit-view" hidden></section>

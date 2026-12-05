@@ -16,6 +16,8 @@
     origProducts: '', origConfig: '',
     files: {},        // path -> {b64, dataUrl}  новые фото
     remove: {},       // path -> true             фото на удаление
+    data: { links: {}, costs: {} }, // приватные данные: ссылки и цены Kaspi (хранятся зашифрованными)
+    origData: '', origDataRaw: '', dataKey: null,
     edit: null,       // черновик редактируемого товара
     editIndex: -1     // -1 = новый товар
   };
@@ -62,6 +64,11 @@
     });
   }
 
+  // Файл, которого может не быть (тогда пустая строка)
+  function getFileOpt(path) {
+    return getFile(path).catch(function (e) { if (e.status === 404) return ''; throw e; });
+  }
+
   function getFile(path) {
     return gh('GET', '/repos/' + S.repo + '/contents/' + path + '?ref=' + encodeURIComponent(S.branch) + '&t=' + Date.now())
       .then(function (d) { return b64decodeUtf8(d.content); });
@@ -99,6 +106,49 @@
     }).then(function (buf) { return new TextDecoder().decode(buf); });
   }
 
+  /* Приватные данные (ссылки на Kaspi и цены Kaspi) лежат в admin-data.json, зашифрованные
+     случайным ключом dataKey. Сам dataKey хранится вместе с ключом GitHub в admin-key.json,
+     зашифрованный логином и паролем. Покупатель эти данные не увидит. */
+  var DATA_FILE = 'admin-data.json';
+  function newDataKey() { return bufToB64(crypto.getRandomValues(new Uint8Array(32))); }
+  function dataCryptoKey() { return crypto.subtle.importKey('raw', b64ToBuf(S.dataKey), 'AES-GCM', false, ['encrypt', 'decrypt']); }
+  function encryptData(obj) {
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    return dataCryptoKey().then(function (key) {
+      return crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+    }).then(function (ct) {
+      return JSON.stringify({ v: 1, note: 'Зашифрованные данные админки', iv: bufToB64(iv), ct: bufToB64(ct) }, null, 2) + '\n';
+    });
+  }
+  function decryptData(text) {
+    var f = JSON.parse(text);
+    return dataCryptoKey().then(function (key) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(f.iv) }, key, b64ToBuf(f.ct));
+    }).then(function (buf) { return JSON.parse(new TextDecoder().decode(buf)); });
+  }
+  // В записи пользователя зашифрован либо просто ключ GitHub (старый формат), либо {token, dataKey}
+  function unpackSecret(str) {
+    if (str.charAt(0) === '{') { try { var o = JSON.parse(str); return { token: o.token, dataKey: o.dataKey || null }; } catch (e) { /* ниже */ } }
+    return { token: str, dataKey: null };
+  }
+  function packSecret() { return JSON.stringify({ token: S.token, dataKey: S.dataKey }); }
+
+  // Перезаписываем запись пользователя (нужна, когда добавляется dataKey или меняется пароль)
+  function saveUserRecord(name, pass, message) {
+    var sha = null, file = { v: 1, note: 'Зашифрованный ключ доступа админки. Без логина и пароля расшифровать нельзя.', users: {} };
+    return gh('GET', '/repos/' + S.repo + '/contents/' + KEY_FILE + '?ref=' + encodeURIComponent(S.branch)).then(function (d) {
+      sha = d.sha;
+      try { var old = JSON.parse(b64decodeUtf8(d.content)); if (old && old.users) file.users = old.users; } catch (e) { /* перезапишем */ }
+    }).catch(function (e) { if (e.status !== 404) throw e; }).then(function () {
+      return encryptToken(name, pass, packSecret());
+    }).then(function (rec) {
+      file.users[name] = rec;
+      var body = { message: message, content: b64encodeUtf8(JSON.stringify(file, null, 2) + '\n'), branch: S.branch };
+      if (sha) body.sha = sha;
+      return gh('PUT', '/repos/' + S.repo + '/contents/' + KEY_FILE, body);
+    });
+  }
+
   // Читаем файл с ключами: сначала свежий из GitHub (публичный репозиторий, без токена), иначе с самого сайта
   function readKeyFile(repo, branch) {
     return fetch(API + '/repos/' + repo + '/contents/' + KEY_FILE + '?ref=' + encodeURIComponent(branch) + '&t=' + Date.now(), { cache: 'no-store' })
@@ -119,8 +169,9 @@
 
   function enter(remember) {
     var store = remember ? localStorage : sessionStorage;
-    localStorage.removeItem('adm_token'); sessionStorage.removeItem('adm_token');
+    ['adm_token', 'adm_dkey'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); });
     store.setItem('adm_token', S.token);
+    store.setItem('adm_dkey', S.dataKey);
     localStorage.setItem('adm_repo', S.repo);
     localStorage.setItem('adm_branch', S.branch);
     $('#login').hidden = true; $('#logout').hidden = false;
@@ -138,11 +189,17 @@
       var rec = file.users[name];
       if (!rec) throw new Error('Неверный логин или пароль');
       return decryptToken(name, pass, rec).catch(function () { throw new Error('Неверный логин или пароль'); });
-    }).then(function (token) {
-      S.token = token;
+    }).then(function (secret) {
+      var sec = unpackSecret(secret);
+      S.token = sec.token; S.dataKey = sec.dataKey;
+      var migrate = !S.dataKey;
+      if (migrate) S.dataKey = newDataKey();
       return load().catch(function (e) {
         if (e.status === 401) throw new Error('Ключ GitHub устарел или отозван. Сделайте новый в «Первая настройка / сменить пароль».');
         throw e;
+      }).then(function () {
+        // первый вход после обновления админки: добавляем ключ для приватных данных
+        if (migrate) return saveUserRecord(name, pass, 'Админка: обновление ключей входа (' + name + ')');
       });
     }).then(function () {
       $('#login-pass').value = '';
@@ -163,23 +220,24 @@
     if (!window.crypto || !crypto.subtle) return fail('Этот браузер слишком старый. Откройте админку в Chrome.');
     S.token = token; S.repo = $('#repo').value.trim(); S.branch = $('#branch').value.trim() || 'main';
     var btn = $('#setup-btn'); btn.disabled = true; btn.textContent = 'Сохраняю…';
-    var sha = null, file = { v: 1, note: 'Зашифрованный ключ доступа админки. Без логина и пароля расшифровать нельзя.', users: {} };
-    load().then(function () {
-      return gh('GET', '/repos/' + S.repo + '/contents/' + KEY_FILE + '?ref=' + encodeURIComponent(S.branch)).then(function (d) {
-        sha = d.sha;
-        try { var old = JSON.parse(b64decodeUtf8(d.content)); if (old && old.users) file.users = old.users; } catch (e) { /* испорчен — перезапишем */ }
-      }).catch(function (e) { if (e.status !== 404) throw e; });
+    var oldName = $('#old-name').value.trim().toLowerCase(), oldPass = $('#old-pass').value;
+    var lostData = false;
+    // ключ приватных данных берём из старой записи (если указан прежний пароль), иначе новый
+    readKeyFile(S.repo, S.branch).then(function (file) {
+      var rec = oldName && oldPass && file && file.users && file.users[oldName];
+      if (oldName && oldPass && !rec) throw new Error('Прежний логин не найден');
+      if (!rec) return null;
+      return decryptToken(oldName, oldPass, rec).catch(function () { throw new Error('Прежний логин или пароль неверный'); });
+    }).then(function (secret) {
+      var sec = secret ? unpackSecret(secret) : null;
+      S.dataKey = (sec && sec.dataKey) || newDataKey();
+      return load().then(function () { lostData = S.dataLost; });
     }).then(function () {
-      return encryptToken(name, p1, token);
-    }).then(function (rec) {
-      file.users[name] = rec;
-      var body = { message: 'Админка: настройка входа (' + name + ')', content: b64encodeUtf8(JSON.stringify(file, null, 2) + '\n'), branch: S.branch };
-      if (sha) body.sha = sha;
-      return gh('PUT', '/repos/' + S.repo + '/contents/' + KEY_FILE, body);
+      return saveUserRecord(name, p1, 'Админка: настройка входа (' + name + ')');
     }).then(function () {
-      $('#token').value = ''; $('#new-pass').value = ''; $('#new-pass2').value = '';
+      $('#token').value = ''; $('#new-pass').value = ''; $('#new-pass2').value = ''; $('#old-pass').value = '';
       $('#login-name').value = name;
-      toast('Готово! Теперь входите по логину «' + name + '» и паролю', 5000);
+      toast(lostData ? 'Вход настроен. Ссылки и цены Kaspi из прошлой настройки прочитать нельзя: укажите их заново' : 'Готово! Теперь входите по логину «' + name + '» и паролю', 6000);
       enter(true);
     }).catch(function (e) {
       fail(e.status === 401 ? 'Ключ GitHub не подходит. Скопируйте его ещё раз целиком.' : e.message);
@@ -187,11 +245,19 @@
   }
 
   function load() {
-    return Promise.all([getFile('products.json'), getFile('config.json')]).then(function (r) {
-      S.origProducts = r[0]; S.origConfig = r[1];
+    return Promise.all([getFile('products.json'), getFile('config.json'), getFileOpt(DATA_FILE)]).then(function (r) {
+      S.origProducts = r[0]; S.origConfig = r[1]; S.origDataRaw = r[2];
       S.products = JSON.parse(r[0]); S.config = JSON.parse(r[1]);
-      S.files = {}; S.remove = {};
-      updateSavebar();
+      S.files = {}; S.remove = {}; S.dataLost = false;
+      var empty = { links: {}, costs: {} };
+      var dataP = !r[2] || !S.dataKey ? Promise.resolve(empty)
+        : decryptData(r[2]).catch(function () { S.dataLost = true; return empty; });
+      return dataP.then(function (d) {
+        S.data = { links: d.links || {}, costs: d.costs || {} };
+        // если прочитать не удалось, пустые данные всё равно должны сохраниться при публикации
+        S.origData = S.dataLost ? '' : JSON.stringify(S.data);
+        updateSavebar();
+      });
     });
   }
 
@@ -207,6 +273,14 @@
   var previewCache = {}; // фото, только что опубликованные: Pages отдаст их через 1–2 минуты
   function imgSrc(path) { return S.files[path] ? S.files[path].dataUrl : (previewCache[path] || path); }
 
+  var STALE_DAYS = 3;
+  function ageDays(p) {
+    var d = p.priceDate || S.config.pricesUpdatedAt; if (!d) return 999;
+    return Math.floor((new Date(today()) - new Date(d)) / 86400000);
+  }
+  function isStale(p) { return p.inStock !== false && ageDays(p) > STALE_DAYS; }
+  function ageText(p) { var a = ageDays(p); return a <= 0 ? 'сегодня' : a === 1 ? 'вчера' : a + ' дн. назад'; }
+
   function priceRange(p) {
     var ps = p.variants.map(function (v) { return v.price; });
     var mn = Math.min.apply(null, ps), mx = Math.max.apply(null, ps);
@@ -215,7 +289,7 @@
 
   function showList() {
     S.edit = null;
-    $('#edit-view').hidden = true; $('#list-view').hidden = false;
+    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#list-view').hidden = false;
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
     var html = '';
@@ -231,12 +305,66 @@
           '<img src="' + esc(imgSrc((p.images || [])[0] || 'favicon.svg')) + '" alt="">' +
           '<div class="row__body"><div class="row__title">' + esc(p.title) + '</div>' +
           '<div class="row__meta">' + esc(p.id) + ' · ' + p.variants.length + ' вар. · ' + priceRange(p) +
-          (p.inStock === false ? '<span class="row__flag">нет в наличии</span>' : '') + '</div></div>' +
+          (p.inStock === false ? '<span class="row__flag">нет в наличии</span>' : '') +
+          (isStale(p) ? '<span class="row__flag row__flag--stale">цена ' + ageText(p) + '</span>' : '') + '</div></div>' +
           '<span class="muted">›</span></div>';
       });
     });
     $('#list').innerHTML = html || '<p class="muted" style="margin-top:20px">Товаров нет. Нажмите «+ Товар».</p>';
+    var stale = S.products.filter(isStale).length;
+    $('#prices-btn').innerHTML = 'Обновить цены' + (stale ? ' <b class="count">' + stale + '</b>' : '');
     window.scrollTo(0, 0);
+  }
+
+  /* ---------------- экран «Обновить цены» ---------------- */
+
+  function showPrices() {
+    S.edit = null;
+    $('#list-view').hidden = true; $('#edit-view').hidden = true;
+    var box = $('#prices-view'); box.hidden = false;
+    var stale = S.products.filter(isStale).length;
+    var html = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-pa="back" type="button">‹ Назад</button><h1>Обновить цены</h1></div>' +
+      '<p class="muted">' + (stale ? 'Давно не проверяли: <b>' + stale + '</b>. Они вверху. ' : 'Все цены свежие. ') +
+      'Откройте товар на Kaspi, впишите цену Kaspi — цена клиенту посчитается сама (наценка ' + markup() + '%). ' +
+      'Если цена не изменилась, нажмите «Цена та же». В конце — «Опубликовать» внизу.</p>';
+    var order = S.products.map(function (p, i) { return i; }).sort(function (a, b) {
+      var sa = isStale(S.products[a]) ? 0 : 1, sb = isStale(S.products[b]) ? 0 : 1;
+      return sa - sb || ageDays(S.products[b]) - ageDays(S.products[a]) || a - b;
+    });
+    order.forEach(function (i) { html += priceCard(i); });
+    box.innerHTML = html;
+    window.scrollTo(0, 0);
+  }
+
+  function priceCard(i) {
+    var p = S.products[i], link = S.data.links[p.id];
+    return '<div class="pc' + (isStale(p) ? ' pc--stale' : '') + '" data-i="' + i + '">' +
+      '<div class="pc__head"><img src="' + esc(imgSrc((p.images || [])[0] || 'favicon.svg')) + '" alt="">' +
+        '<div class="pc__title"><b>' + esc(p.title) + '</b><span class="pc__age">' + (p.inStock === false ? 'нет в наличии · ' : '') + 'цена проверена ' + ageText(p) + '</span></div></div>' +
+      '<div class="pc__actions">' +
+        (link ? '<a class="btn btn--ghost btn--small" href="' + esc(link) + '" target="_blank" rel="noopener">Открыть на Kaspi ↗</a>'
+              : '<button type="button" class="btn btn--ghost btn--small" data-pa="link">+ Ссылка Kaspi</button>') +
+        '<button type="button" class="btn btn--ghost btn--small" data-pa="same">✓ Цена та же</button>' +
+      '</div>' +
+      '<div class="pc__row pc__hdr"><span></span><span>Цена Kaspi</span><span>Клиенту</span></div>' +
+      p.variants.map(function (v, k) {
+        var c = S.data.costs[v.code];
+        return '<div class="pc__row" data-k="' + k + '"><span class="pc__label">' + esc(p.variants.length > 1 ? v.label : 'Цена') + '</span>' +
+          '<input data-pv="cost" type="number" inputmode="numeric" placeholder="Kaspi ₸" value="' + (c ? c.p : '') + '">' +
+          '<input data-pv="price" type="number" inputmode="numeric" value="' + v.price + '"></div>';
+      }).join('') +
+    '</div>';
+  }
+
+  function touchPrice(p) {
+    p.priceDate = today();
+    S.config.pricesUpdatedAt = today();
+    updateSavebar();
+  }
+
+  function refreshCardAge(card, p) {
+    card.className = 'pc' + (isStale(p) ? ' pc--stale' : '') + ' pc--done';
+    $('.pc__age', card).textContent = (p.inStock === false ? 'нет в наличии · ' : '') + 'цена проверена ' + ageText(p);
   }
 
   /* ---------------- редактор ---------------- */
@@ -322,15 +450,18 @@
         '<input id="img-url" placeholder="images/elka.jpg или https://…" style="margin-top:6px"></p>' +
 
       '<h2>Варианты и цены</h2>' +
+      '<label class="field"><span>Ссылка на товар в Kaspi (видна только в админке)</span>' +
+        '<div class="link-row"><input id="kaspi-url" type="url" inputmode="url" placeholder="https://kaspi.kz/shop/p/…" value="' + esc(p._kaspi != null ? p._kaspi : (S.data.links[p.id] || '')) + '">' +
+        '<a class="btn btn--ghost btn--small" id="kaspi-open" target="_blank" rel="noopener" href="' + esc(p._kaspi || S.data.links[p.id] || '#') + '">Открыть</a></div></label>' +
       '<div class="calc"><div class="grid3">' +
         '<label class="field" style="margin:0"><span>Наценка, %</span><input id="markup" type="number" inputmode="numeric" value="' + markup() + '"></label>' +
         '<span></span><span class="muted">Цена Kaspi + наценка, округление вверх до 100 ₸</span>' +
-      '</div><p>Цена Kaspi нужна только для расчёта и не сохраняется на сайте.</p></div>' +
+      '</div><p>Цена и ссылка Kaspi хранятся зашифрованными, покупатели их не видят.</p></div>' +
       '<div class="head-labels" style="margin-top:10px"><span>Размер / вариант</span><span>Цена Kaspi</span><span>Цена клиенту *</span><span></span></div>' +
       p.variants.map(function (v, k) {
         return '<div class="variant-row" data-k="' + k + '">' +
           '<input data-v="label" value="' + esc(v.label) + '" placeholder="180 см">' +
-          '<input data-v="cost" type="number" inputmode="numeric" placeholder="Kaspi ₸">' +
+          '<input data-v="cost" type="number" inputmode="numeric" placeholder="Kaspi ₸" value="' + (v._cost || (S.data.costs[v.code] && S.data.costs[v.code].p) || '') + '">' +
           '<input data-v="price" type="number" inputmode="numeric" value="' + (v.price || '') + '" placeholder="Клиенту ₸">' +
           '<button type="button" class="icon-x" data-a="var-del" data-k="' + k + '"' + (p.variants.length < 2 ? ' disabled' : '') + '>×</button></div>';
       }).join('') +
@@ -373,7 +504,9 @@
       var v = p.variants[Number(row.getAttribute('data-k'))];
       v.label = $('[data-v="label"]', row).value.trim();
       v.price = parseInt($('[data-v="price"]', row).value, 10) || 0;
+      v._cost = parseInt($('[data-v="cost"]', row).value, 10) || 0;
     });
+    var ku = $('#kaspi-url', box); if (ku) p._kaspi = ku.value.trim();
     var specs = {};
     $all('.spec-row', box).forEach(function (row) {
       var k = $('[data-s="k"]', row).value.trim(), v = $('[data-s="v"]', row).value.trim();
@@ -419,6 +552,12 @@
     if (err) return edError(err);
     if (!p.specs || !Object.keys(p.specs).length) delete p.specs;
     var ordered = orderKeys(p);
+    // приватные данные: ссылка Kaspi и цены Kaspi
+    if (S.editIndex >= 0) forgetPrivate(S.products[S.editIndex], ordered);
+    if (p._kaspi) S.data.links[p.id] = p._kaspi; else delete S.data.links[p.id];
+    p.variants.forEach(function (v) {
+      if (v._cost) S.data.costs[v.code] = { p: v._cost, d: today() };
+    });
     if (S.editIndex >= 0) {
       var before = S.products[S.editIndex].images || [];
       before.forEach(function (src) { if ((ordered.images || []).indexOf(src) === -1) dropImage(src); });
@@ -430,10 +569,18 @@
     showList();
   }
 
+  // убираем ссылку и цены Kaspi старого товара (или кодов, которых больше нет)
+  function forgetPrivate(oldP, newP) {
+    var keepCodes = newP ? newP.variants.map(function (v) { return v.code; }) : [];
+    if (!newP || newP.id !== oldP.id) delete S.data.links[oldP.id];
+    oldP.variants.forEach(function (v) { if (keepCodes.indexOf(v.code) === -1) delete S.data.costs[v.code]; });
+  }
+
   function orderKeys(p) {
     var o = {};
     ['id', 'section', 'title', 'description', 'images', 'badge', 'inStock', 'priceDate', 'specs', 'variants'].forEach(function (k) { if (p[k] !== undefined) o[k] = p[k]; });
     o.variants = p.variants.map(function (v) { return { code: v.code, label: v.label, price: v.price }; });
+    delete o._kaspi;
     return o;
   }
 
@@ -497,7 +644,7 @@
   /* ---------------- публикация ---------------- */
 
   function dirty() {
-    return toJSON(S.products) !== S.origProducts || toJSON(S.config) !== S.origConfig ||
+    return toJSON(S.products) !== S.origProducts || toJSON(S.config) !== S.origConfig || JSON.stringify(S.data) !== S.origData ||
       Object.keys(S.files).length > 0 || Object.keys(S.remove).length > 0;
   }
   function updateSavebar() {
@@ -519,10 +666,13 @@
     var base, baseTree;
     var ref = '/repos/' + S.repo + '/git';
     // проверяем, что файлы на GitHub не меняли с момента загрузки
-    Promise.all([getFile('products.json'), getFile('config.json')]).then(function (r) {
-      if (r[0] !== S.origProducts || r[1] !== S.origConfig) {
+    var dataText = null;
+    Promise.all([getFile('products.json'), getFile('config.json'), getFileOpt(DATA_FILE)]).then(function (r) {
+      if (r[0] !== S.origProducts || r[1] !== S.origConfig || r[2] !== S.origDataRaw) {
         throw new Error('Товары изменились на GitHub (кто-то сохранил раньше). Нажмите «Отменить», чтобы загрузить свежую версию, и повторите правки.');
       }
+      return JSON.stringify(S.data) !== S.origData ? encryptData(S.data).then(function (t) { dataText = t; }) : null;
+    }).then(function () {
       return gh('GET', ref + '/ref/heads/' + encodeURIComponent(S.branch));
     }).then(function (r) {
       base = r.object.sha;
@@ -532,6 +682,7 @@
       var blobs = [];
       if (toJSON(S.products) !== S.origProducts) blobs.push({ path: 'products.json', content: b64encodeUtf8(toJSON(S.products)) });
       if (toJSON(S.config) !== S.origConfig) blobs.push({ path: 'config.json', content: b64encodeUtf8(toJSON(S.config)) });
+      if (dataText) blobs.push({ path: DATA_FILE, content: b64encodeUtf8(dataText) });
       Object.keys(S.files).forEach(function (path) { blobs.push({ path: path, content: S.files[path].b64 }); });
       return Promise.all(blobs.map(function (b) {
         return gh('POST', ref + '/blobs', { content: b.content, encoding: 'base64' }).then(function (r) {
@@ -547,6 +698,7 @@
       return gh('PATCH', ref + '/refs/heads/' + encodeURIComponent(S.branch), { sha: c.sha });
     }).then(function () {
       S.origProducts = toJSON(S.products); S.origConfig = toJSON(S.config);
+      if (dataText) { S.origDataRaw = dataText; S.origData = JSON.stringify(S.data); S.dataLost = false; }
       // новые фото теперь лежат в репозитории, но Pages ещё их не отдаёт — оставим превью
       Object.keys(S.files).forEach(function (p) { previewCache[p] = S.files[p].dataUrl; });
       S.files = {}; S.remove = {};
@@ -573,7 +725,8 @@
     $('#to-login').addEventListener('click', function () { showLogin(''); });
     $('#logout').addEventListener('click', function () {
       if (dirty() && !confirm('Есть неопубликованные изменения. Всё равно выйти?')) return;
-      localStorage.removeItem('adm_token'); sessionStorage.removeItem('adm_token'); S.token = ''; $('#savebar').hidden = true; showLogin();
+      ['adm_token', 'adm_dkey'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); });
+      S.token = ''; S.dataKey = null; $('#savebar').hidden = true; showLogin();
     });
     $('#filter').addEventListener('input', showList);
     $('#add-btn').addEventListener('click', function () { openEditor(-1); });
@@ -584,6 +737,40 @@
     $('#save-btn').addEventListener('click', publish);
     $('#discard-btn').addEventListener('click', discard);
     window.addEventListener('beforeunload', function (e) { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+    $('#prices-btn').addEventListener('click', showPrices);
+    var pv = $('#prices-view');
+    pv.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-pa]'); if (!el) return;
+      var a = el.getAttribute('data-pa');
+      if (a === 'back') return showList();
+      var card = el.closest('.pc'), p = S.products[Number(card.getAttribute('data-i'))];
+      if (a === 'same') { touchPrice(p); refreshCardAge(card, p); toast('Отмечено: цена актуальна'); }
+      if (a === 'link') {
+        var url = prompt('Вставьте ссылку на этот товар в Kaspi', 'https://kaspi.kz/shop/p/');
+        if (url && /^https?:\/\/\S+$/.test(url.trim()) && url.trim() !== 'https://kaspi.kz/shop/p/') {
+          S.data.links[p.id] = url.trim(); updateSavebar();
+          card.outerHTML = priceCard(Number(card.getAttribute('data-i')));
+        }
+      }
+    });
+    pv.addEventListener('input', function (e) {
+      var el = e.target, kind = el.getAttribute('data-pv'); if (!kind) return;
+      var card = el.closest('.pc'), row = el.closest('.pc__row');
+      var p = S.products[Number(card.getAttribute('data-i'))], v = p.variants[Number(row.getAttribute('data-k'))];
+      if (kind === 'cost') {
+        var cost = parseInt(el.value, 10);
+        if (cost > 0) {
+          S.data.costs[v.code] = { p: cost, d: today() };
+          v.price = withMarkup(cost);
+          $('[data-pv="price"]', row).value = v.price;
+        } else return;
+      } else {
+        var pr = parseInt(el.value, 10); if (!(pr > 0)) return;
+        v.price = pr;
+      }
+      touchPrice(p); refreshCardAge(card, p);
+    });
 
     var ed = $('#edit-view');
     ed.addEventListener('click', function (e) {
@@ -612,6 +799,7 @@
       else if (a === 'delete') {
         if (!confirm('Удалить «' + p.title + '»?')) return;
         var removed = S.products.splice(S.editIndex, 1)[0];
+        forgetPrivate(removed, null);
         S.editIndex = -1;
         (removed.images || []).forEach(dropImage);
         updateSavebar(); toast('Товар удалён. Не забудьте «Опубликовать»'); showList();
@@ -636,6 +824,7 @@
       var el = e.target;
       if (el.id === 'markup') { localStorage.setItem('adm_markup', el.value); $all('[data-v="cost"]').forEach(recalc); return; }
       if (el.getAttribute('data-v') === 'cost') recalc(el);
+      if (el.id === 'kaspi-url') $('#kaspi-open').setAttribute('href', el.value.trim() || '#');
       if (el.getAttribute('data-v') === 'label' || el.getAttribute('data-f') === 'id') showCodes();
     });
     function recalc(costEl) {
@@ -648,12 +837,18 @@
 
   bind();
   S.token = localStorage.getItem('adm_token') || sessionStorage.getItem('adm_token') || '';
-  if (S.token) {
+  S.dataKey = localStorage.getItem('adm_dkey') || sessionStorage.getItem('adm_dkey') || null;
+  if (S.token && !S.dataKey) {
+    // вход был сделан до обновления админки: просим войти заново один раз
+    ['adm_token', 'adm_dkey'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); });
+    S.token = '';
+    showLogin('Админка обновилась: войдите ещё раз по логину и паролю');
+  } else if (S.token) {
     S.repo = localStorage.getItem('adm_repo') || 'Teamcargo-bulaevo-kz/site';
     S.branch = localStorage.getItem('adm_branch') || 'main';
     $('#repo').value = S.repo; $('#branch').value = S.branch;
     load().then(function () { $('#logout').hidden = false; showList(); }).catch(function (e) {
-      localStorage.removeItem('adm_token'); sessionStorage.removeItem('adm_token');
+      ['adm_token', 'adm_dkey'].forEach(function (k) { localStorage.removeItem(k); sessionStorage.removeItem(k); });
       showLogin(e.status === 401 ? 'Сессия устарела, войдите заново' : e.message);
     });
   } else showLogin();

@@ -85,3 +85,24 @@ input[type="checkbox"] { width: 22px; min-height: 22px; height: 22px; accent-col
 .steps { padding-left: 20px; margin: 6px 0; font-size: 14px; }
 .steps li { margin: 6px 0; }
 code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+
+.btn--prices { margin-top: 10px; background: #2a2410; color: var(--gold); border: 1px solid #4a3d14; }
+.count { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: 11px; background: var(--danger); color: #fff; font-size: 12px; line-height: 22px; margin-left: 6px; }
+.row__flag--stale { color: #ff9b7a; }
+.link-row { display: flex; gap: 8px; }
+.link-row input { flex: 1; min-width: 0; }
+.pc { background: var(--surface); border-radius: 14px; padding: 12px; margin-top: 10px; border: 1px solid transparent; }
+.pc--stale { border-color: #5a3424; }
+.pc--done { border-color: #24553a; }
+.pc__head { display: flex; gap: 10px; align-items: center; }
+.pc__head img { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; flex: none; background: var(--surface-2); }
+.pc__title { display: flex; flex-direction: column; min-width: 0; }
+.pc__title b { font-size: 14px; }
+.pc__age { font-size: 12px; color: var(--muted); }
+.pc--stale .pc__age { color: #ff9b7a; }
+.pc--done .pc__age { color: var(--accent); }
+.pc__actions { display: flex; gap: 8px; margin: 10px 0 6px; flex-wrap: wrap; }
+.pc__row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; align-items: center; margin-top: 6px; }
+.pc__row input { min-height: 40px; padding: 8px; font-size: 15px; min-width: 0; }
+.pc__label { font-size: 14px; }
+.pc__hdr span { font-size: 11px; color: var(--faint); }
