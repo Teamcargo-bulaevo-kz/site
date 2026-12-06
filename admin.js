@@ -326,7 +326,7 @@
 
   function showList() {
     S.edit = null;
-    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#list-view').hidden = false;
+    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#chat-view').hidden = true; $('#list-view').hidden = false;
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
     $('#q-markup').value = markup();
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
@@ -456,7 +456,7 @@
 
   function showAi() {
     S.edit = null;
-    ['#list-view', '#edit-view', '#prices-view', '#tasks-view'].forEach(function (id) { $(id).hidden = true; });
+    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#chat-view'].forEach(function (id) { $(id).hidden = true; });
     var box = $('#ai-view'); box.hidden = false;
     var has = !!aiCfg().key;
     box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ai="back" type="button">‹ Назад</button><h1>Помощник</h1></div>' +
@@ -594,6 +594,328 @@
       toast(miss ? 'Готово. Не у всех размеров нашлась цена Kaspi — впишите' : 'Карточка заполнена. Проверьте и нажмите «Добавить товар»', 5000);
     };
     if (f) addFiles([f.file], after); else after();
+  }
+
+  /* ---------------- помощник-чат (Gemini с инструментами) ---------------- */
+
+  // Квадратное фото 800×800 по рамке товара (доли 0–1); поля заливаются цветом фона
+  function squareCrop(img, box) {
+    var W = img.naturalWidth, H = img.naturalHeight;
+    var b = box || { x1: 0, y1: 0, x2: 1, y2: 1 };
+    var bw = Math.max(0.05, b.x2 - b.x1) * W, bh = Math.max(0.05, b.y2 - b.y1) * H;
+    var side = Math.max(bw, bh) * 1.06, cx = (b.x1 + b.x2) / 2 * W, cy = (b.y1 + b.y2) / 2 * H;
+    side = Math.min(side, Math.max(W, H));
+    var c = document.createElement('canvas'); c.width = 800; c.height = 800;
+    var x = c.getContext('2d'), k = 800 / side;
+    var probe = document.createElement('canvas'); probe.width = 1; probe.height = 1;
+    var pc = probe.getContext('2d'); pc.drawImage(img, Math.max(0, Math.min(W - 1, b.x1 * W)), Math.max(0, Math.min(H - 1, cy)), 1, 1, 0, 0, 1, 1);
+    var d = pc.getImageData(0, 0, 1, 1).data;
+    x.fillStyle = 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')'; x.fillRect(0, 0, 800, 800);
+    x.drawImage(img, (side / 2 - cx) * k, (side / 2 - cy) * k, W * k, H * k);
+    var q = 0.85, url = c.toDataURL('image/jpeg', q);
+    while (url.length * 0.75 > 140 * 1024 && q > 0.5) { q -= 0.07; url = c.toDataURL('image/jpeg', q); }
+    return url;
+  }
+  function boxFrom(b) { return b && b.length === 4 ? { y1: b[0] / 1000, x1: b[1] / 1000, y2: b[2] / 1000, x2: b[3] / 1000 } : null; }
+
+  function findP(id) {
+    id = String(id || '').trim().toUpperCase();
+    for (var i = 0; i < S.products.length; i++) if (S.products[i].id.toUpperCase() === id) return i;
+    throw new Error('Товар ' + id + ' не найден');
+  }
+  function shortP(p) {
+    return { id: p.id, title: p.title, section: p.section, inStock: p.inStock !== false, priceDate: p.priceDate, photos: (p.images || []).length,
+      demoPhoto: isDemo(p), kaspiLink: !!S.data.links[p.id],
+      variants: p.variants.map(function (v) { var c = S.data.costs[v.code]; return { code: v.code, label: v.label, price: v.price, kaspiPrice: c ? c.p : null }; }) };
+  }
+  function chatImg(n) {
+    var f = S.chat.images[parseInt(n, 10)];
+    if (!f) throw new Error('Нет изображения №' + n + ' (в чате их ' + S.chat.images.length + ')');
+    return f;
+  }
+  function addChatPhoto(p, image, box) {
+    var f = chatImg(image), url = squareCrop(f.img, boxFrom(box));
+    var path = 'images/' + slug(p.id + '-' + p.title) + '-' + Date.now().toString(36) + (S.chat.n++) + '.jpg';
+    S.files[path] = { b64: url.split(',')[1], dataUrl: url };
+    p.images = (p.images || []).filter(function (s) { return !/\.svg$/i.test(s); }).concat(path).slice(0, 5);
+    return path;
+  }
+  // варианты: [{label, kaspiPrice?, price?}] → заменяем, коды и цены считаются сами
+  function applyVariants(p, list) {
+    var old = clone(p);
+    var oldBy = {}; p.variants.forEach(function (v) { oldBy[v.label] = v; });
+    p.variants = list.filter(function (v) { return v && v.label; }).map(function (v) {
+      var c = parseInt(v.kaspiPrice, 10) || 0, pr = parseInt(v.price, 10) || 0, was = oldBy[v.label];
+      return { code: '', label: String(v.label).slice(0, 30), price: pr || (c ? withMarkup(c) : (was ? was.price : 0)), _cost: c, _was: was && S.data.costs[was.code] };
+    });
+    if (!p.variants.length) throw new Error('Нужен хотя бы один вариант');
+    fixCodes(p);
+    forgetPrivate(old, p);
+    p.variants.forEach(function (v) {
+      if (v._cost) setCost(v.code, v._cost); else if (v._was && !S.data.costs[v.code]) S.data.costs[v.code] = v._was;
+      delete v._cost; delete v._was;
+    });
+    if (p.variants.some(function (v) { return !(v.price > 0); })) throw new Error('Не у всех вариантов есть цена: укажите kaspiPrice или price');
+  }
+
+  var AGENT_TOOLS = [
+    { name: 'list_products', description: 'Список товаров (кратко). query — поиск по названию или коду, необязательно.',
+      parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } } } },
+    { name: 'get_product', description: 'Полная карточка товара: описание, характеристики, фото, ссылка Kaspi, цены Kaspi, заметка, даты.',
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
+    { name: 'update_product', description: 'Изменить поля товара. Передавай только то, что меняешь. specs заменяет характеристики целиком.',
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, title: { type: 'STRING' }, description: { type: 'STRING' }, section: { type: 'STRING' },
+        inStock: { type: 'BOOLEAN' }, specs: { type: 'OBJECT', description: 'объект «Характеристика»: «значение»' }, kaspiUrl: { type: 'STRING' }, note: { type: 'STRING', description: 'заметка для владельца' } }, required: ['id'] } },
+    { name: 'set_variants', description: 'Заменить размеры/варианты товара целиком. Цена клиенту считается из kaspiPrice с наценкой, если price не указан.',
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' } }, required: ['label'] } } }, required: ['id', 'variants'] } },
+    { name: 'set_prices', description: 'Обновить цены по кодам вариантов. kaspiPrice — новая цена Kaspi (цена клиенту пересчитается с наценкой), или price — цена клиенту напрямую. same:true — цена Kaspi не изменилась, просто отметить проверку.',
+      parameters: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, same: { type: 'BOOLEAN' } }, required: ['code'] } } }, required: ['items'] } },
+    { name: 'add_product', description: 'Добавить новый товар. Фото берётся из изображений чата: photo.image — номер, photo.box_2d — рамка вокруг товара [ymin,xmin,ymax,xmax] 0–1000.',
+      parameters: { type: 'OBJECT', properties: { title: { type: 'STRING' }, section: { type: 'STRING' }, description: { type: 'STRING' }, specs: { type: 'OBJECT' },
+        variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' } }, required: ['label'] } },
+        kaspiUrl: { type: 'STRING' }, note: { type: 'STRING' },
+        photo: { type: 'OBJECT', properties: { image: { type: 'INTEGER' }, box_2d: { type: 'ARRAY', items: { type: 'NUMBER' } } } } }, required: ['title', 'section', 'variants'] } },
+    { name: 'add_photo', description: 'Добавить фото товару из изображения чата (рамка вокруг товара 0–1000). main:true — сделать главным. replace:true — убрать старые фото.',
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, image: { type: 'INTEGER' }, box_2d: { type: 'ARRAY', items: { type: 'NUMBER' } }, main: { type: 'BOOLEAN' }, replace: { type: 'BOOLEAN' } }, required: ['id', 'image'] } },
+    { name: 'delete_product', description: 'Удалить товар. Только если владелец явно попросил удалить.',
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
+    { name: 'get_tasks', description: 'Задачи по товарам: устаревшие цены, нет ссылки/цены Kaspi, нет фото, нет в наличии, ревизия.',
+      parameters: { type: 'OBJECT', properties: {} } },
+    { name: 'mark_reviewed', description: 'Отметить ревизию карточек (проверены сегодня).',
+      parameters: { type: 'OBJECT', properties: { ids: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['ids'] } },
+    { name: 'get_site', description: 'Настройки сайта: категории, баннеры, текст «О продавце», наценка.',
+      parameters: { type: 'OBJECT', properties: {} } },
+    { name: 'update_site', description: 'Изменить настройки сайта: banners (список {title,text,emoji,link}), about, markupPercent, add_section {name,prefix 2–3 латинские буквы,icon}.',
+      parameters: { type: 'OBJECT', properties: { banners: { type: 'ARRAY', items: { type: 'OBJECT', properties: { title: { type: 'STRING' }, text: { type: 'STRING' }, emoji: { type: 'STRING' }, link: { type: 'STRING' } } } },
+        about: { type: 'STRING' }, markupPercent: { type: 'NUMBER' },
+        add_section: { type: 'OBJECT', properties: { name: { type: 'STRING' }, prefix: { type: 'STRING' }, icon: { type: 'STRING' } } } } } }
+  ];
+
+  var agentRun = {
+    list_products: function (a) {
+      var q = String(a.query || '').toLowerCase().replace(/ё/g, 'е');
+      return { products: S.products.filter(function (p) { return !q || (p.title + ' ' + p.id + ' ' + p.section).toLowerCase().replace(/ё/g, 'е').indexOf(q) !== -1; }).map(shortP) };
+    },
+    get_product: function (a) {
+      var p = S.products[findP(a.id)], m = metaOf(p.id), r = shortP(p);
+      r.description = p.description || ''; r.specs = p.specs || {}; r.images = p.images || []; r.kaspiUrl = S.data.links[p.id] || null;
+      r.note = m.note || ''; r.added = m.added || null; r.reviewed = m.rev || null; r.siteUrl = siteLink(p.id);
+      r.variants.forEach(function (v) { var c = S.data.costs[v.code]; v.kaspiDate = c ? c.d : null; });
+      return r;
+    },
+    update_product: function (a) {
+      var i = findP(a.id), p = S.products[i], ch = [];
+      if (a.title != null) { p.title = String(a.title).trim(); ch.push('название'); }
+      if (a.description != null) { if (String(a.description).trim()) p.description = String(a.description).trim(); else delete p.description; ch.push('описание'); }
+      if (a.section != null) { p.section = String(a.section).trim(); ch.push('категория'); }
+      if (a.inStock != null) { p.inStock = !!a.inStock; ch.push(p.inStock ? 'в наличии' : 'нет в наличии'); }
+      if (a.specs && typeof a.specs === 'object') { p.specs = {}; Object.keys(a.specs).forEach(function (k) { if (a.specs[k] !== '' && a.specs[k] != null) p.specs[k] = String(a.specs[k]); }); if (!Object.keys(p.specs).length) delete p.specs; ch.push('характеристики'); }
+      if (a.kaspiUrl != null) { if (a.kaspiUrl) S.data.links[p.id] = String(a.kaspiUrl).trim(); else delete S.data.links[p.id]; ch.push('ссылка Kaspi'); }
+      if (a.note != null) { var m = S.data.meta[p.id] || (S.data.meta[p.id] = { added: today() }); if (a.note) m.note = String(a.note); else delete m.note; ch.push('заметка'); }
+      S.products[i] = orderKeys(p);
+      return { ok: true, changed: ch, log: p.id + ': ' + ch.join(', ') };
+    },
+    set_variants: function (a) {
+      var i = findP(a.id), p = S.products[i];
+      applyVariants(p, a.variants || []); touchPrice(p); S.products[i] = orderKeys(p);
+      return { ok: true, variants: shortP(p).variants, log: p.id + ': размеры — ' + p.variants.map(function (v) { return v.label + ' ' + money(v.price); }).join(', ') };
+    },
+    set_prices: function (a) {
+      var done = [];
+      (a.items || []).forEach(function (it) {
+        var code = String(it.code || '').toUpperCase(), hit = null;
+        S.products.forEach(function (p) { p.variants.forEach(function (v) { if (v.code.toUpperCase() === code) hit = { p: p, v: v }; }); });
+        if (!hit) { done.push(code + ': не найден'); return; }
+        var c = parseInt(it.kaspiPrice, 10) || 0, pr = parseInt(it.price, 10) || 0, was = hit.v.price;
+        if (it.same) { var b = baseCost(hit.v.code); if (b) setCost(hit.v.code, b.p); }
+        if (c) { setCost(hit.v.code, c); hit.v.price = withMarkup(c); }
+        if (pr) hit.v.price = pr;
+        touchPrice(hit.p);
+        done.push(hit.v.code + ': ' + (it.same && !c && !pr ? 'цена та же' : money(was) + ' → ' + money(hit.v.price) + (c ? ' (Kaspi ' + money(c) + ')' : '')));
+      });
+      return { ok: true, results: done, log: 'Цены: ' + done.join('; ') };
+    },
+    add_product: function (a) {
+      var sec = String(a.section || '').trim();
+      if (!sectionCfg(sec) && sections().indexOf(sec) === -1) throw new Error('Нет категории «' + sec + '». Сначала создай её через update_site.add_section или выбери из: ' + sections().join(', '));
+      var p = { id: nextId(sec), section: sec, title: String(a.title).trim(), description: String(a.description || '').trim(), images: [], inStock: true, priceDate: today(), specs: {}, variants: [] };
+      if (a.specs && typeof a.specs === 'object') Object.keys(a.specs).forEach(function (k) { if (a.specs[k] != null && a.specs[k] !== '') p.specs[k] = String(a.specs[k]); });
+      applyVariants(p, a.variants || []);
+      if (a.photo && a.photo.image != null) addChatPhoto(p, a.photo.image, a.photo.box_2d);
+      if (!p.images.length) throw new Error('Нужно фото: укажи photo.image из изображений чата');
+      if (!p.description) delete p.description;
+      if (!Object.keys(p.specs).length) delete p.specs;
+      S.products.push(orderKeys(p));
+      if (a.kaspiUrl) S.data.links[p.id] = String(a.kaspiUrl).trim();
+      S.data.meta[p.id] = { added: today(), rev: today() };
+      if (a.note) S.data.meta[p.id].note = String(a.note);
+      S.config.pricesUpdatedAt = today();
+      return { ok: true, id: p.id, siteUrl: siteLink(p.id), log: 'Добавлен ' + p.id + ' «' + p.title + '»' + (a.kaspiUrl ? '' : ' (без ссылки Kaspi)') };
+    },
+    add_photo: function (a) {
+      var i = findP(a.id), p = S.products[i];
+      if (a.replace) { var old = p.images || []; p.images = []; S.products[i] = p; old.forEach(dropImageAgent); }
+      var path = addChatPhoto(p, a.image, a.box_2d);
+      if (a.main) { p.images.splice(p.images.indexOf(path), 1); p.images.unshift(path); }
+      return { ok: true, images: p.images, log: p.id + ': фото добавлено' + (a.replace ? ' (старые убраны)' : '') };
+    },
+    delete_product: function (a) {
+      var i = findP(a.id), removed = S.products.splice(i, 1)[0];
+      forgetPrivate(removed, null); delete S.data.meta[removed.id];
+      (removed.images || []).forEach(dropImageAgent);
+      return { ok: true, log: 'Удалён ' + removed.id + ' «' + removed.title + '»' };
+    },
+    get_tasks: function () {
+      return { tasks: collectTasks().map(function (t) { return { id: S.products[t.i].id, title: S.products[t.i].title, type: t.g, text: t.text }; }) };
+    },
+    mark_reviewed: function (a) {
+      var ok = [];
+      (a.ids || []).forEach(function (id) { try { var p = S.products[findP(id)]; (S.data.meta[p.id] || (S.data.meta[p.id] = {})).rev = today(); ok.push(p.id); } catch (e) { /* пропускаем */ } });
+      return { ok: true, reviewed: ok, log: 'Ревизия: ' + ok.join(', ') };
+    },
+    get_site: function () {
+      return { sections: S.config.sections || [], banners: S.config.banners || [], about: S.config.about || '', markupPercent: markup(), pricesUpdatedAt: S.config.pricesUpdatedAt };
+    },
+    update_site: function (a) {
+      var ch = [];
+      if (a.banners) { S.config.banners = a.banners; ch.push('баннеры'); }
+      if (a.about != null) { S.config.about = String(a.about); ch.push('о продавце'); }
+      if (a.markupPercent) { localStorage.setItem('adm_markup', String(a.markupPercent)); ch.push('наценка ' + a.markupPercent + '%'); }
+      if (a.add_section && a.add_section.name) {
+        var pre = String(a.add_section.prefix || '').toUpperCase();
+        if (!/^[A-Z]{2,3}$/.test(pre)) throw new Error('Префикс категории — 2–3 латинские буквы');
+        S.config.sections = S.config.sections || [];
+        if (!sectionCfg(a.add_section.name)) S.config.sections.push({ name: a.add_section.name, prefix: pre, icon: a.add_section.icon || '🛍️' });
+        ch.push('категория «' + a.add_section.name + '»');
+      }
+      return { ok: true, log: 'Сайт: ' + ch.join(', ') };
+    }
+  };
+  function dropImageAgent(path) { var keep = S.editIndex; S.editIndex = -1; dropImage(path); S.editIndex = keep; }
+
+  function agentSystem() {
+    return 'Ты — помощник владельца магазина предзаказов «Заказы Булаево» (Булаево, Казахстан). Работаешь внутри админки сайта-каталога и меняешь каталог через инструменты.\n' +
+      'Как устроен бизнес: товары покупаются на Kaspi.kz и продаются клиентам с наценкой ' + markup() + '% (цена клиенту = цена Kaspi + наценка, округление вверх до 100 ₸ — инструменты считают сами). Клиент заказывает через WhatsApp.\n' +
+      'Сегодня ' + today() + '. Категории: ' + sections().join(', ') + '.\n' +
+      'Правила:\n' +
+      '- Отвечай по-русски, коротко и по делу. В конце перечисли, что изменил.\n' +
+      '- Сначала смотри данные (list_products / get_product / get_tasks), потом меняй. Не выдумывай цены и характеристики: бери только со скриншотов или из слов владельца.\n' +
+      '- Если не ясно, какой товар или какая цена — спроси.\n' +
+      '- Удаляй товары только по прямой просьбе. Перед массовыми изменениями (больше 5 товаров) кратко скажи план и выполни.\n' +
+      '- Описание: 1–2 простых предложения без рекламы и без цен. Название — короткое и понятное.\n' +
+      '- Изображения из чата пронумерованы с 0 по порядку загрузки. Для фото товара выбирай чистое фото без текста и интерфейса, рамку — вокруг товара.\n' +
+      '- Все изменения — черновик: на сайте они появятся, когда владелец нажмёт «Опубликовать» внизу. Напоминай об этом после изменений.\n' +
+      '- Ты не меняешь код и дизайн сайта, только каталог и настройки через инструменты. Если просят то, чего инструменты не умеют, так и скажи.';
+  }
+
+  function showChat() {
+    S.edit = null;
+    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#ai-view'].forEach(function (id) { $(id).hidden = true; });
+    var box = $('#chat-view'); box.hidden = false;
+    if (!aiCfg().key) { showAi(); return; }
+    if (!S.chat) S.chat = { history: [], images: [], n: 0, view: [] };
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ch="back" type="button">‹ Назад</button><h1>Помощник</h1>' +
+      '<button class="btn btn--ghost btn--small" data-ch="new" type="button">Новый чат</button></div>' +
+      '<div class="chat" id="chat-log"></div>' +
+      '<div class="chat-input"><div class="imgs" id="chat-pending"></div>' +
+        '<div class="chat-row"><label class="chat-attach" title="Скриншоты и фото">📎<input type="file" accept="image/*" multiple id="chat-files"></label>' +
+        '<textarea id="chat-text" rows="1" placeholder="Задание: «добавь товар по скриншотам», «обнови цены», «приберись в описаниях»…"></textarea>' +
+        '<button class="btn btn--primary" data-ch="send" type="button">➤</button></div>' +
+        '<div class="chat-hints">' + ['Что нужно сделать по товарам?', 'Добавь товар по скриншотам', 'Обнови цены по скриншотам', 'Проверь описания и поправь, где плохо'].map(function (t) {
+          return '<button type="button" class="chip" data-ch="hint">' + esc(t) + '</button>'; }).join('') + '</div>' +
+        '<button class="bar__link" data-ch="old" type="button">Товар по скриншотам с ручной обрезкой фото</button>' +
+      '</div>';
+    S.chat.pending = [];
+    drawChat();
+  }
+
+  function drawChat() {
+    var log = $('#chat-log'); if (!log) return;
+    log.innerHTML = S.chat.view.length ? S.chat.view.map(function (m) {
+      if (m.kind === 'act') return '<div class="msg msg--act">' + esc(m.text) + '</div>';
+      return '<div class="msg msg--' + m.kind + '">' + (m.imgs ? '<div class="msg__imgs">' + m.imgs.map(function (t) { return '<img src="' + t + '" alt="">'; }).join('') + '</div>' : '') +
+        esc(m.text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>') + '</div>';
+    }).join('') : '<p class="muted">Дайте задание своими словами. Можно прикрепить скриншоты Kaspi и фото (📎). Помощник видит все товары, цены, ссылки Kaspi и задачи. Изменения появятся на сайте после «Опубликовать».</p>';
+    var pend = $('#chat-pending');
+    pend.innerHTML = (S.chat.pending || []).map(function (f, k) { return '<div class="img-item img-item--sm"><img src="' + f.thumb + '" alt=""><button type="button" data-ch="unpend" data-k="' + k + '">×</button></div>'; }).join('');
+    log.scrollTop = log.scrollHeight;
+    window.scrollTo(0, document.body.scrollHeight);
+  }
+
+  function sendChat(textArg) {
+    var ta = $('#chat-text'), text = (textArg || ta.value).trim(), pend = S.chat.pending || [];
+    if (S.chat.busy || (!text && !pend.length)) return;
+    ta.value = '';
+    var parts = [], first = S.chat.images.length;
+    pend.forEach(function (f, k) {
+      S.chat.images.push(f);
+      parts.push({ text: 'Изображение ' + (first + k) + ':' }); parts.push({ inline_data: { mime_type: 'image/jpeg', data: f.b64 } });
+    });
+    parts.push({ text: text || 'Разбери изображения.' });
+    S.chat.view.push({ kind: 'me', text: text || '(изображения)', imgs: pend.length ? pend.map(function (f) { return f.thumb; }) : null });
+    S.chat.pending = [];
+    S.chat.history.push({ role: 'user', parts: parts });
+    S.chat.busy = true; S.chat.view.push({ kind: 'act', text: 'Думаю…', tmp: true }); drawChat();
+    agentLoop(0).catch(function (e) {
+      S.chat.view.push({ kind: 'bot', text: '⚠ ' + e.message });
+    }).then(function () {
+      S.chat.busy = false;
+      S.chat.view = S.chat.view.filter(function (m) { return !m.tmp; });
+      updateSavebar(); drawChat();
+    });
+  }
+
+  function agentLoop(step) {
+    if (step > 12) return Promise.reject(new Error('Слишком много шагов, задание остановлено. Разбейте его на части.'));
+    return geminiChat().then(function (content) {
+      S.chat.history.push(content);
+      var calls = (content.parts || []).filter(function (p) { return p.functionCall; });
+      var text = (content.parts || []).filter(function (p) { return p.text && !p.thought; }).map(function (p) { return p.text; }).join('').trim();
+      if (!calls.length) { S.chat.view.push({ kind: 'bot', text: text || 'Готово.' }); return; }
+      if (text) S.chat.view.push({ kind: 'bot', text: text });
+      var responses = calls.map(function (c) {
+        var fc = c.functionCall, res;
+        try {
+          if (!agentRun[fc.name]) throw new Error('нет такого инструмента');
+          res = agentRun[fc.name](fc.args || {});
+          if (res && res.log) S.chat.view.push({ kind: 'act', text: '✓ ' + res.log });
+        } catch (e) {
+          res = { error: e.message };
+          S.chat.view.push({ kind: 'act', text: '✗ ' + fc.name + ': ' + e.message });
+        }
+        return { functionResponse: { name: fc.name, response: res } };
+      });
+      S.chat.history.push({ role: 'user', parts: responses });
+      updateSavebar(); drawChat();
+      return agentLoop(step + 1);
+    });
+  }
+
+  function geminiChat(tryN) {
+    var cfg = aiCfg(), model = tryN ? AI_FALLBACK[tryN] : (cfg.model || AI_MODEL);
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: agentSystem() }] },
+        contents: S.chat.history,
+        tools: [{ functionDeclarations: AGENT_TOOLS }],
+        generationConfig: { temperature: 0.3 }
+      })
+    }).catch(function () { throw new Error('Нет связи с Google'); }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 404 && (tryN || 0) + 1 < AI_FALLBACK.length) return geminiChat((tryN || 0) + 1);
+        if (!r.ok) {
+          var m = (d.error && d.error.message) || ('ошибка ' + r.status);
+          if (r.status === 429) m = 'лимит запросов Gemini, подождите минуту';
+          throw new Error('Gemini: ' + m);
+        }
+        var c = d.candidates && d.candidates[0];
+        if (!c || !c.content) throw new Error('Gemini не ответил' + (c && c.finishReason ? ' (' + c.finishReason + ')' : '') + ', попробуйте переформулировать');
+        if (tryN && S.data.ai) S.data.ai.model = model;
+        c.content.role = 'model';
+        return c.content;
+      });
+    });
   }
 
   /* ---------------- экран «Обновить цены» ---------------- */
@@ -1035,6 +1357,7 @@
       if (!used) delete S.files[path];
     });
     $('#savebar').hidden = !dirty();
+    document.body.classList.toggle('has-savebar', !$('#savebar').hidden);
   }
 
   function publish() {
@@ -1130,12 +1453,33 @@
 
     $('#prices-btn').addEventListener('click', showPrices);
     $('#tasks-btn').addEventListener('click', showTasks);
-    $('#ai-btn').addEventListener('click', showAi);
+    $('#ai-btn').addEventListener('click', showChat);
+    var cv = $('#chat-view');
+    cv.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-ch]'); if (!el) return;
+      var a = el.getAttribute('data-ch');
+      if (a === 'back') return showList();
+      if (a === 'old') return showAi();
+      if (a === 'new') { S.chat = null; return showChat(); }
+      if (a === 'send') return sendChat();
+      if (a === 'hint') { $('#chat-text').value = el.textContent; $('#chat-text').focus(); return; }
+      if (a === 'unpend') { S.chat.pending.splice(Number(el.getAttribute('data-k')), 1); drawChat(); }
+    });
+    cv.addEventListener('keydown', function (e) { if (e.target.id === 'chat-text' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendChat(); } });
+    cv.addEventListener('input', function (e) { if (e.target.id === 'chat-text') { e.target.style.height = 'auto'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; } });
+    cv.addEventListener('change', function (e) {
+      if (e.target.id !== 'chat-files' || !e.target.files.length) return;
+      var files = Array.prototype.slice.call(e.target.files, 0, 8);
+      Promise.all(files.map(loadForAi)).then(function (r) {
+        return Promise.all(r.map(function (f) { return new Promise(function (ok) { var im = new Image(); im.onload = function () { f.img = im; ok(f); }; im.src = 'data:image/jpeg;base64,' + f.b64; }); }));
+      }).then(function (r) { S.chat.pending = (S.chat.pending || []).concat(r); drawChat(); e.target.value = ''; })
+        .catch(function (err) { toast(err.message, 4000); });
+    });
     var av = $('#ai-view');
     av.addEventListener('click', function (e) {
       var el = e.target.closest('[data-ai]'); if (!el) return;
       var a = el.getAttribute('data-ai');
-      if (a === 'back') return showList();
+      if (a === 'back') return aiCfg().key ? showChat() : showList();
       if (a === 'run') return runAi();
       if (a === 'reset-key') { delete S.data.ai; updateSavebar(); return showAi(); }
       if (a === 'save-key') {
@@ -1146,7 +1490,7 @@
         checkGeminiKey(k).then(function () {
           S.data.ai = { key: k, model: AI_MODEL }; updateSavebar();
           toast('Ключ работает и сохранён. Нажмите «Опубликовать», чтобы он был и на других устройствах', 5000);
-          showAi();
+          showChat();
         }).catch(function (err) {
           toast(err.message, 8000); el.disabled = false; el.textContent = 'Сохранить ключ';
         });
