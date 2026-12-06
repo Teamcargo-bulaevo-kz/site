@@ -8,3 +8,4 @@ tools
 node_modules
 .wrangler
 STATUS.md
+worker.js

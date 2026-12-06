@@ -1,8 +1,12 @@
-// Настройка для Cloudflare: сайт — это просто готовые файлы, собирать ничего не нужно.
+// Настройка для Cloudflare: сайт — готовые файлы (собирать ничего не нужно),
+// worker.js только пересылает запросы помощника (/api/gemini/…) в Google Gemini.
 {
   "name": "zakazy",
+  "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "assets": {
-    "directory": "."
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   }
 }

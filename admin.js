@@ -361,7 +361,7 @@
   var REV_DAYS = 14;
   function metaOf(id) { return S.data.meta[id] || {}; }
   function daysSince(iso) { return iso ? Math.floor((new Date(today()) - new Date(iso)) / 864e5) : 9999; }
-  function siteLink(id) { return location.origin + location.pathname.replace(/admin\.html$/, '') + '#/p/' + encodeURIComponent(id); }
+  function siteLink(id) { return location.origin + location.pathname.replace(/admin(\.html)?$/, '') + '#/p/' + encodeURIComponent(id); }
   function copyText(t) {
     var done = function () { toast('Ссылка скопирована'); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { prompt('Скопируйте ссылку', t); });
@@ -516,10 +516,22 @@
       (hint ? '\nПодсказка владельца (важнее скриншотов): ' + hint : '');
   }
 
+  // Запросы в Gemini: на Cloudflare — через свой сервер (/api/gemini/), на GitHub Pages — напрямую
+  var VIA_PROXY = !/github\.io$/.test(location.hostname) && location.protocol === 'https:';
+  function gfetch(path, opts) {
+    var direct = 'https://generativelanguage.googleapis.com/' + path;
+    var go = function (url) { return fetch(url, opts); };
+    var fail = function (e) { throw new Error('Нет связи с Google (' + (e && e.message || 'сеть') + '). Проверьте интернет и попробуйте ещё раз'); };
+    if (!VIA_PROXY) return go(direct).catch(fail);
+    return go('/api/gemini/' + path).then(function (r) {
+      // старая версия сайта без пересылки — пробуем напрямую
+      return r.status === 404 && !/json/.test(r.headers.get('content-type') || '') ? go(direct) : r;
+    }).catch(function () { return go(direct); }).catch(fail);
+  }
+
   // Проверяем ключ у Google: список моделей доступен с любым рабочим ключом
   function checkGeminiKey(k) {
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(k))
-      .catch(function () { throw new Error('Нет связи с Google. Проверьте интернет и попробуйте ещё раз'); })
+    return gfetch('v1beta/models?pageSize=1&key=' + encodeURIComponent(k))
       .then(function (r) {
         if (r.ok) return;
         return r.json().catch(function () { return {}; }).then(function (d) {
@@ -532,7 +544,7 @@
   var AI_FALLBACK = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   function callGemini(parts, tryN) {
     var cfg = aiCfg(), model = tryN ? AI_FALLBACK[tryN] : (cfg.model || AI_MODEL);
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
+    return gfetch('v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
     }).then(function (r) {
@@ -819,11 +831,8 @@
       '<div class="chat" id="chat-log"></div>' +
       '<div class="chat-input"><div class="imgs" id="chat-pending"></div>' +
         '<div class="chat-row"><label class="chat-attach" title="Скриншоты и фото">📎<input type="file" accept="image/*" multiple id="chat-files"></label>' +
-        '<textarea id="chat-text" rows="1" placeholder="Задание: «добавь товар по скриншотам», «обнови цены», «приберись в описаниях»…"></textarea>' +
+        '<textarea id="chat-text" rows="1" placeholder="Напишите задание…"></textarea>' +
         '<button class="btn btn--primary" data-ch="send" type="button">➤</button></div>' +
-        '<div class="chat-hints">' + ['Что нужно сделать по товарам?', 'Добавь товар по скриншотам', 'Обнови цены по скриншотам', 'Проверь описания и поправь, где плохо'].map(function (t) {
-          return '<button type="button" class="chip" data-ch="hint">' + esc(t) + '</button>'; }).join('') + '</div>' +
-        '<button class="bar__link" data-ch="old" type="button">Товар по скриншотам с ручной обрезкой фото</button>' +
       '</div>';
     S.chat.pending = [];
     drawChat();
@@ -835,7 +844,10 @@
       if (m.kind === 'act') return '<div class="msg msg--act">' + esc(m.text) + '</div>';
       return '<div class="msg msg--' + m.kind + '">' + (m.imgs ? '<div class="msg__imgs">' + m.imgs.map(function (t) { return '<img src="' + t + '" alt="">'; }).join('') + '</div>' : '') +
         esc(m.text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>') + '</div>';
-    }).join('') : '<p class="muted">Дайте задание своими словами. Можно прикрепить скриншоты Kaspi и фото (📎). Помощник видит все товары, цены, ссылки Kaspi и задачи. Изменения появятся на сайте после «Опубликовать».</p>';
+    }).join('') : '<p class="muted">Дайте задание своими словами. Можно прикрепить скриншоты Kaspi и фото (📎). Помощник видит все товары, цены, ссылки Kaspi и задачи. Изменения появятся на сайте после «Опубликовать».</p>' +
+      '<div class="chat-hints">' + ['Что нужно сделать по товарам?', 'Добавь товар по скриншотам', 'Обнови цены по скриншотам', 'Проверь описания и поправь, где плохо'].map(function (t) {
+        return '<button type="button" class="chip" data-ch="hint">' + esc(t) + '</button>'; }).join('') + '</div>' +
+      '<button class="bar__link" data-ch="old" type="button">Товар по скриншотам с ручной обрезкой фото →</button>';
     var pend = $('#chat-pending');
     pend.innerHTML = (S.chat.pending || []).map(function (f, k) { return '<div class="img-item img-item--sm"><img src="' + f.thumb + '" alt=""><button type="button" data-ch="unpend" data-k="' + k + '">×</button></div>'; }).join('');
     log.scrollTop = log.scrollHeight;
@@ -845,7 +857,7 @@
   function sendChat(textArg) {
     var ta = $('#chat-text'), text = (textArg || ta.value).trim(), pend = S.chat.pending || [];
     if (S.chat.busy || (!text && !pend.length)) return;
-    ta.value = '';
+    ta.value = ''; ta.style.height = '';
     var parts = [], first = S.chat.images.length;
     pend.forEach(function (f, k) {
       S.chat.images.push(f);
@@ -893,7 +905,7 @@
 
   function geminiChat(tryN) {
     var cfg = aiCfg(), model = tryN ? AI_FALLBACK[tryN] : (cfg.model || AI_MODEL);
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
+    return gfetch('v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: agentSystem() }] },
@@ -901,7 +913,7 @@
         tools: [{ functionDeclarations: AGENT_TOOLS }],
         generationConfig: { temperature: 0.3 }
       })
-    }).catch(function () { throw new Error('Нет связи с Google'); }).then(function (r) {
+    }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (r.status === 404 && (tryN || 0) + 1 < AI_FALLBACK.length) return geminiChat((tryN || 0) + 1);
         if (!r.ok) {
