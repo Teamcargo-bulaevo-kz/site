@@ -249,11 +249,13 @@
       S.origProducts = r[0]; S.origConfig = r[1]; S.origDataRaw = r[2];
       S.products = JSON.parse(r[0]); S.config = JSON.parse(r[1]);
       S.files = {}; S.remove = {}; S.dataLost = false;
-      var empty = { links: {}, costs: {} };
+      var empty = { links: {}, costs: {}, meta: {} };
       var dataP = !r[2] || !S.dataKey ? Promise.resolve(empty)
         : decryptData(r[2]).catch(function () { S.dataLost = true; return empty; });
       return dataP.then(function (d) {
-        S.data = { links: d.links || {}, costs: d.costs || {} };
+        S.data = { links: d.links || {}, costs: d.costs || {}, meta: d.meta || {} };
+        // у старых товаров дата добавления неизвестна: берём дату цены
+        S.products.forEach(function (p) { if (!S.data.meta[p.id]) S.data.meta[p.id] = { added: p.priceDate || today() }; });
         // если прочитать не удалось, пустые данные всё равно должны сохраниться при публикации
         S.origData = S.dataLost ? '' : JSON.stringify(S.data);
         snapshotBase();
@@ -323,7 +325,7 @@
 
   function showList() {
     S.edit = null;
-    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#list-view').hidden = false;
+    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#list-view').hidden = false;
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
     $('#q-markup').value = markup();
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
@@ -339,7 +341,7 @@
         html += '<div class="row" data-i="' + x.i + '">' +
           '<img src="' + esc(imgSrc((p.images || [])[0] || 'favicon.svg')) + '" alt="">' +
           '<div class="row__body"><div class="row__title">' + esc(p.title) + '</div>' +
-          '<div class="row__meta">' + esc(p.id) + ' · ' + p.variants.length + ' вар. · ' + priceRange(p) +
+          '<div class="row__meta">' + esc(p.id) + ' · ' + p.variants.length + ' вар. · ' + priceRange(p) + ' · добавлен ' + esc(shortDate(metaOf(p.id).added)) +
           (p.inStock === false ? '<span class="row__flag">нет в наличии</span>' : '') +
           (isStale(p) ? '<span class="row__flag row__flag--stale">цена ' + ageText(p) + '</span>' : '') + '</div></div>' +
           '<span class="muted">›</span></div>';
@@ -348,14 +350,109 @@
     $('#list').innerHTML = html || '<p class="muted" style="margin-top:20px">Товаров нет. Нажмите «+ Товар».</p>';
     var stale = S.products.filter(isStale).length;
     $('#prices-btn').innerHTML = 'Обновить цены' + (stale ? ' <b class="count">' + stale + '</b>' : '');
+    var tc = taskCount();
+    $('#tasks-btn').innerHTML = 'План и ревизия' + (tc ? ' <b class="count count--soft">' + tc + '</b>' : '');
     window.scrollTo(0, 0);
+  }
+
+  /* ---------------- учёт и ревизия ---------------- */
+
+  var REV_DAYS = 14;
+  function metaOf(id) { return S.data.meta[id] || {}; }
+  function daysSince(iso) { return iso ? Math.floor((new Date(today()) - new Date(iso)) / 864e5) : 9999; }
+  function siteLink(id) { return location.origin + location.pathname.replace(/admin\.html$/, '') + '#/p/' + encodeURIComponent(id); }
+  function copyText(t) {
+    var done = function () { toast('Ссылка скопирована'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { prompt('Скопируйте ссылку', t); });
+    else prompt('Скопируйте ссылку', t);
+  }
+  function isDemo(p) { return !p.images || !p.images.length || p.images.every(function (s) { return /\.svg$/i.test(s); }); }
+
+  // Все задачи по товарам. type — для группировки, act — что делать
+  function collectTasks() {
+    var t = [];
+    S.products.forEach(function (p, i) {
+      var m = metaOf(p.id);
+      if (isStale(p)) t.push({ g: 'price', i: i, text: 'цена проверена ' + ageText(p) });
+      var noLink = !S.data.links[p.id], noCost = p.variants.some(function (v) { return !S.data.costs[v.code]; });
+      if (noLink || noCost) t.push({ g: 'kaspi', i: i, text: noLink && noCost ? 'нет ссылки и цены Kaspi' : noLink ? 'нет ссылки Kaspi' : 'не записана цена Kaspi' });
+      if (isDemo(p)) t.push({ g: 'photo', i: i, text: 'нет настоящего фото' });
+      if (p.inStock === false) t.push({ g: 'stock', i: i, text: 'нет в наличии — вернуть или удалить' });
+      if (daysSince(m.rev || m.added) > REV_DAYS) t.push({ g: 'rev', i: i, text: m.rev ? 'ревизия ' + daysSince(m.rev) + ' дн. назад' : 'добавлен ' + daysSince(m.added) + ' дн. назад, ревизии не было' });
+    });
+    return t;
+  }
+  var TASK_GROUPS = [
+    ['price', 'Обновить цены', 'Цены старше ' + STALE_DAYS + ' дней. Откройте «Обновить цены».'],
+    ['kaspi', 'Ссылка и цена Kaspi', 'Без ссылки товар не найти, без цены Kaspi не видно наценки и изменения цен.'],
+    ['photo', 'Поставить фото', 'Сейчас картинка-заглушка.'],
+    ['stock', 'Нет в наличии', 'Проверьте на Kaspi: вернуть в продажу или удалить.'],
+    ['rev', 'Ревизия карточки', 'Раз в ' + REV_DAYS + ' дней: товар есть на Kaspi, фото, название, размеры, описание в порядке.']
+  ];
+
+  function showTasks() {
+    S.edit = null;
+    $('#list-view').hidden = true; $('#edit-view').hidden = true; $('#prices-view').hidden = true;
+    var box = $('#tasks-view'); box.hidden = false;
+    var tasks = collectTasks();
+    var html = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ta="back" type="button">‹ Назад</button><h1>План и ревизия</h1></div>' +
+      '<div class="card plan"><b>Порядок работы</b><ol>' +
+        '<li><b>Каждые 2–3 дня</b> — «Обновить цены» (сверить с Kaspi).</li>' +
+        '<li><b>Раз в неделю</b> — пройти задачи ниже: ссылки, фото, наличие, ревизия карточек.</li>' +
+        '<li><b>Новый товар</b> — только со ссылкой Kaspi, ценой Kaspi и своим фото.</li>' +
+        '<li><b>Заказ пришёл</b> — проверить цену на Kaspi, подтвердить клиенту, через день выкупить.</li>' +
+        '<li><b>Раз в месяц</b> — скачать список товаров (копия на всякий случай), убрать то, что не продаётся.</li>' +
+      '</ol></div>' +
+      '<div class="toolbar"><button class="btn btn--ghost btn--block" data-ta="csv" type="button">⬇ Скачать список товаров (Excel)</button></div>';
+    if (!tasks.length) html += '<p class="muted" style="margin-top:16px">Задач нет — всё в порядке 👍</p>';
+    TASK_GROUPS.forEach(function (g) {
+      var items = tasks.filter(function (t) { return t.g === g[0]; });
+      if (!items.length) return;
+      html += '<div class="group-title">' + esc(g[1]) + ' · ' + items.length + '</div><p class="muted" style="margin:0 0 6px">' + esc(g[2]) + '</p>';
+      items.forEach(function (t) {
+        var p = S.products[t.i];
+        html += '<div class="row task" data-i="' + t.i + '">' +
+          '<img src="' + esc(imgSrc((p.images || [])[0] || 'favicon.svg')) + '" alt="">' +
+          '<div class="row__body" data-ta="open"><div class="row__title">' + esc(p.title) + '</div><div class="row__meta">' + esc(p.id) + ' · ' + esc(t.text) + '</div></div>' +
+          (g[0] === 'rev' ? '<button class="btn btn--small" data-ta="rev" type="button">✓ Проверено</button>'
+            : g[0] === 'price' ? '<button class="btn btn--small" data-ta="prices" type="button">Цены</button>'
+            : '<button class="btn btn--ghost btn--small" data-ta="open" type="button">Открыть</button>') +
+          '</div>';
+      });
+    });
+    box.innerHTML = html;
+    window.scrollTo(0, 0);
+  }
+
+  function csvCell(v) { v = v == null ? '' : String(v); return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  function exportCsv() {
+    var rows = [['Код товара', 'Код варианта', 'Категория', 'Название', 'Вариант', 'Цена Kaspi', 'Дата цены Kaspi', 'Цена клиенту', 'Наценка ₸', 'В наличии', 'Дата цены на сайте', 'Добавлен', 'Ревизия', 'Ссылка Kaspi', 'Ссылка на сайте', 'Заметка']];
+    S.products.forEach(function (p) {
+      var m = metaOf(p.id);
+      p.variants.forEach(function (v) {
+        var c = S.data.costs[v.code];
+        rows.push([p.id, v.code, p.section, p.title, v.label, c ? c.p : '', c ? c.d : '', v.price, c ? v.price - c.p : '',
+          p.inStock === false ? 'нет' : 'да', p.priceDate || '', m.added || '', m.rev || '', S.data.links[p.id] || '', siteLink(p.id), m.note || '']);
+      });
+    });
+    var text = '﻿' + rows.map(function (r) { return r.map(csvCell).join(';'); }).join('\r\n');
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'tovary-' + today() + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function taskCount() {
+    var ids = {};
+    collectTasks().forEach(function (t) { ids[t.i] = 1; });
+    return Object.keys(ids).length;
   }
 
   /* ---------------- экран «Обновить цены» ---------------- */
 
   function showPrices() {
     S.edit = null;
-    $('#list-view').hidden = true; $('#edit-view').hidden = true;
+    $('#list-view').hidden = true; $('#edit-view').hidden = true; $('#tasks-view').hidden = true;
     var box = $('#prices-view'); box.hidden = false;
     var stale = S.products.filter(isStale).length;
     var html = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-pa="back" type="button">‹ Назад</button><h1>Обновить цены</h1></div>' +
@@ -433,6 +530,8 @@
 
   function markup() { var m = parseFloat(localStorage.getItem('adm_markup')); return isNaN(m) ? 30 : m; }
   function withMarkup(cost) { return Math.ceil(cost * (1 + markup() / 100) / 100) * 100; }
+
+  function backFromEditor() { var t = S.backTo; S.backTo = null; if (t === 'tasks') showTasks(); else showList(); }
 
   function openEditor(i) {
     S.editIndex = i;
@@ -518,6 +617,13 @@
       }).join('') +
       '<button type="button" class="btn btn--ghost btn--small" data-a="spec-add">+ Характеристика</button>' +
 
+      '<h2>Учёт</h2><div class="card acc">' +
+        (isNew ? '<p class="muted">Дата добавления поставится сама.</p>'
+          : '<p>Добавлен: <b>' + esc(shortDate(metaOf(p.id).added) || '—') + '</b> · ревизия: <b>' + esc(metaOf(p.id).rev ? shortDate(metaOf(p.id).rev) : 'не было') + '</b></p>' +
+            '<div class="link-row"><input readonly value="' + esc(siteLink(p.id)) + '"><button type="button" class="btn btn--ghost btn--small" data-a="copy-link">Копировать</button></div>' +
+            '<p class="muted">Ссылка на товар на сайте — для клиентов и статуса WhatsApp.</p>') +
+        '<label class="field"><span>Заметка для себя (видна только в админке)</span><textarea id="ed-note" placeholder="Продавец, сроки, договорённости…">' + esc(p._note != null ? p._note : (metaOf(p.id).note || '')) + '</textarea></label>' +
+      '</div>' +
       '<div class="card">' +
         '<button type="button" class="btn btn--primary btn--block" data-a="apply">' + (isNew ? 'Добавить товар' : 'Готово') + '</button>' +
         (isNew ? '' : '<button type="button" class="btn btn--ghost btn--block" data-a="dup">Копия товара</button>' +
@@ -527,7 +633,7 @@
       '</div>';
 
     var box = $('#edit-view');
-    box.innerHTML = html; box.hidden = false; $('#list-view').hidden = true;
+    box.innerHTML = html; box.hidden = false; $('#list-view').hidden = true; $('#tasks-view').hidden = true; $('#prices-view').hidden = true;
     showCodes();
   }
 
@@ -549,6 +655,7 @@
       v._cost = parseInt($('[data-v="cost"]', row).value, 10) || 0;
     });
     var ku = $('#kaspi-url', box); if (ku) p._kaspi = ku.value.trim();
+    var nt = $('#ed-note', box); if (nt) p._note = nt.value.trim();
     var specs = {};
     $all('.spec-row', box).forEach(function (row) {
       var k = $('[data-s="k"]', row).value.trim(), v = $('[data-s="v"]', row).value.trim();
@@ -574,6 +681,7 @@
       if (!(p.variants[k].price > 0)) return 'Укажите цену клиенту для всех вариантов';
     }
     if (!p.images || !p.images.length) return 'Добавьте хотя бы одно фото';
+    if (S.editIndex < 0 && !p._kaspi) return 'Вставьте ссылку на товар в Kaspi — чтобы товар не потерялся и цену было где проверить';
     return '';
   }
 
@@ -597,6 +705,9 @@
     // приватные данные: ссылка Kaspi и цены Kaspi
     if (S.editIndex >= 0) forgetPrivate(S.products[S.editIndex], ordered);
     if (p._kaspi) S.data.links[p.id] = p._kaspi; else delete S.data.links[p.id];
+    var m = S.data.meta[p.id] || (S.data.meta[p.id] = { added: today() });
+    if (S.editIndex < 0) { m.added = today(); m.rev = today(); }
+    if (p._note) m.note = p._note; else delete m.note;
     p.variants.forEach(function (v) {
       if (v._cost) setCost(v.code, v._cost);
     });
@@ -608,13 +719,17 @@
     S.edit = null; // черновик закрыт: фото, которые в нём убрали, не загружаем
     updateSavebar();
     toast(S.editIndex >= 0 ? 'Изменено. Не забудьте «Опубликовать»' : 'Товар добавлен. Не забудьте «Опубликовать»');
-    showList();
+    backFromEditor();
   }
 
   // убираем ссылку и цены Kaspi старого товара (или кодов, которых больше нет)
   function forgetPrivate(oldP, newP) {
     var keepCodes = newP ? newP.variants.map(function (v) { return v.code; }) : [];
-    if (!newP || newP.id !== oldP.id) delete S.data.links[oldP.id];
+    if (!newP || newP.id !== oldP.id) {
+      delete S.data.links[oldP.id];
+      if (newP && S.data.meta[oldP.id]) S.data.meta[newP.id] = S.data.meta[oldP.id];
+      delete S.data.meta[oldP.id];
+    }
     oldP.variants.forEach(function (v) { if (keepCodes.indexOf(v.code) === -1) delete S.data.costs[v.code]; });
   }
 
@@ -834,9 +949,9 @@
       S.token = ''; S.dataKey = null; $('#savebar').hidden = true; showLogin();
     });
     $('#filter').addEventListener('input', showList);
-    $('#add-btn').addEventListener('click', function () { openEditor(-1); });
+    $('#add-btn').addEventListener('click', function () { S.backTo = null; openEditor(-1); });
     $('#list').addEventListener('click', function (e) {
-      var row = e.target.closest('.row'); if (row) openEditor(Number(row.getAttribute('data-i')));
+      var row = e.target.closest('.row'); if (row) { S.backTo = null; openEditor(Number(row.getAttribute('data-i'))); }
     });
     // Быстрый калькулятор: только цена Kaspi
     function quickCalc() {
@@ -857,6 +972,20 @@
     window.addEventListener('beforeunload', function (e) { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
 
     $('#prices-btn').addEventListener('click', showPrices);
+    $('#tasks-btn').addEventListener('click', showTasks);
+    $('#tasks-view').addEventListener('click', function (e) {
+      var el = e.target.closest('[data-ta]'); if (!el) return;
+      var a = el.getAttribute('data-ta');
+      if (a === 'back') return showList();
+      if (a === 'csv') return exportCsv();
+      if (a === 'prices') return showPrices();
+      var i = Number(el.closest('.row').getAttribute('data-i')), p = S.products[i];
+      if (a === 'open') { S.backTo = 'tasks'; return openEditor(i); }
+      if (a === 'rev') {
+        (S.data.meta[p.id] || (S.data.meta[p.id] = {})).rev = today();
+        updateSavebar(); toast('Отмечено: карточка проверена'); showTasks();
+      }
+    });
     var pv = $('#prices-view');
     pv.addEventListener('click', function (e) {
       var el = e.target.closest('[data-pa]'); if (!el) return;
@@ -906,7 +1035,7 @@
         // фото, добавленные в отменённом черновике, не нужны
         var orig = S.editIndex >= 0 ? S.products[S.editIndex].images || [] : [];
         (p.images || []).forEach(function (src) { if (orig.indexOf(src) === -1 && S.files[src]) delete S.files[src]; });
-        S.edit = null; updateSavebar(); showList();
+        S.edit = null; updateSavebar(); backFromEditor();
       }
       else if (a === 'img-del') { p.images.splice(k, 1); renderEditor(); } // сам файл удалится при «Готово»
       else if (a === 'img-first') { p.images.unshift(p.images.splice(k, 1)[0]); renderEditor(); }
@@ -920,6 +1049,7 @@
         p.variants = rows.map(function (r) { return { code: '', label: r.label, price: withMarkup(r.cost), _cost: r.cost }; });
         fixCodes(p); renderEditor(); toast('Варианты заполнены: ' + rows.length);
       }
+      else if (a === 'copy-link') copyText(siteLink(p.id));
       else if (a === 'apply') applyEdit();
       else if (a === 'dup') {
         var copy = clone(p); copy.id = nextId(p.section); copy.title = p.title + ' (копия)';
@@ -931,7 +1061,7 @@
         forgetPrivate(removed, null);
         S.editIndex = -1;
         (removed.images || []).forEach(dropImage);
-        updateSavebar(); toast('Товар удалён. Не забудьте «Опубликовать»'); showList();
+        updateSavebar(); toast('Товар удалён. Не забудьте «Опубликовать»'); backFromEditor();
       }
     });
     ed.addEventListener('change', function (e) {

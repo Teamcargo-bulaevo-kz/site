@@ -133,3 +133,10 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 #crop-zoom { min-height: 32px; padding: 0; margin: 10px 0; accent-color: var(--accent); background: none; border: 0; }
 .crop__btns { display: flex; gap: 8px; }
 .crop__btns .btn--primary { flex: 1; }
+
+.btn--tasks { margin-top: 8px; background: #14202b; color: #8cc8ff; border: 1px solid #23415c; }
+.count--soft { background: #2f6db0; }
+.plan ol { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
+.plan li { margin: 5px 0; }
+.task .btn { flex: none; }
+.acc p { margin: 0 0 10px; }
