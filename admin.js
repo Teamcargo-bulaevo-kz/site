@@ -541,27 +541,51 @@
       });
   }
 
-  var AI_FALLBACK = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
-  function callGemini(parts, tryN) {
-    var cfg = aiCfg(), model = tryN ? AI_FALLBACK[tryN] : (cfg.model || AI_MODEL);
-    return gfetch('v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) {
-        if (r.status === 404 && (tryN || 0) + 1 < AI_FALLBACK.length) return callGemini(parts, (tryN || 0) + 1);
-        if (!r.ok) {
+  var AI_FALLBACK = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  // Запрос в Gemini с повторами: модель перегружена (503) — ждём и пробуем снова,
+  // потом берём другую модель. sticky — не менять модель (идёт цепочка с инструментами).
+  function geminiRequest(body, opts) {
+    opts = opts || {};
+    var cfg = aiCfg(), first = opts.model || S.aiModel || cfg.model || AI_MODEL;
+    var models = opts.sticky ? [first] : [first].concat(AI_FALLBACK.filter(function (m) { return m !== first; }));
+    var lastErr = null;
+    function attempt(mi, tryN) {
+      if (mi >= models.length) throw lastErr || new Error('Gemini не отвечает, попробуйте позже');
+      var model = models[mi];
+      return gfetch('v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (r.ok) { S.aiModel = model; return d; }
           var m = (d.error && d.error.message) || ('ошибка ' + r.status);
-          if (r.status === 400 && /API key/i.test(m)) m = 'ключ Gemini не подходит. Нажмите «Сменить ключ Gemini».';
-          if (r.status === 429) m = 'лимит запросов Gemini, попробуйте через минуту.';
-          throw new Error('Gemini: ' + m);
-        }
-        var c = d.candidates && d.candidates[0], t = c && c.content && c.content.parts && c.content.parts.map(function (p) { return p.text || ''; }).join('');
-        if (!t) throw new Error('Gemini ничего не ответил, попробуйте ещё раз');
-        if (tryN && S.data.ai) { S.data.ai.model = model; updateSavebar(); }
-        t = t.replace(/^```(?:json)?\s*|\s*```$/g, '');
-        try { return JSON.parse(t); } catch (e) { throw new Error('Gemini ответил не по формату, попробуйте ещё раз'); }
+          if (r.status === 400 && /API key/i.test(m)) throw new Error('Gemini: ключ не подходит. Нажмите «Сменить ключ Gemini».');
+          var busy = r.status === 503 || r.status === 500 || /overloaded|high demand|unavailable/i.test(m);
+          lastErr = new Error('Gemini: ' + (r.status === 429 ? 'исчерпан лимит запросов, попробуйте через минуту' : busy ? 'сервис Google сейчас перегружен, попробуйте через пару минут' : m));
+          if (busy && tryN < (opts.sticky ? 3 : 1)) {
+            if (opts.onStatus) opts.onStatus('Gemini занят, пробую ещё раз…');
+            return wait(2000 * (tryN + 1)).then(function () { return attempt(mi, tryN + 1); });
+          }
+          if (busy || r.status === 404 || r.status === 429) {
+            if (mi + 1 < models.length && opts.onStatus) opts.onStatus('Пробую другую модель Gemini…');
+            return attempt(mi + 1, 0);
+          }
+          throw lastErr;
+        });
       });
+    }
+    return attempt(0, 0);
+  }
+
+  function callGemini(parts) {
+    return geminiRequest({ contents: [{ role: 'user', parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }, {
+      onStatus: function (t) { var st = $('#ai-status'); if (st) st.textContent = t; }
+    }).then(function (d) {
+      var c = d.candidates && d.candidates[0], t = c && c.content && c.content.parts && c.content.parts.map(function (p) { return p.text || ''; }).join('');
+      if (!t) throw new Error('Gemini ничего не ответил, попробуйте ещё раз');
+      t = t.replace(/^```(?:json)?\s*|\s*```$/g, '');
+      try { return JSON.parse(t); } catch (e) { throw new Error('Gemini ответил не по формату, попробуйте ещё раз'); }
     });
   }
 
@@ -903,30 +927,23 @@
     });
   }
 
-  function geminiChat(tryN) {
-    var cfg = aiCfg(), model = tryN ? AI_FALLBACK[tryN] : (cfg.model || AI_MODEL);
-    return gfetch('v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: agentSystem() }] },
-        contents: S.chat.history,
-        tools: [{ functionDeclarations: AGENT_TOOLS }],
-        generationConfig: { temperature: 0.3 }
-      })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (d) {
-        if (r.status === 404 && (tryN || 0) + 1 < AI_FALLBACK.length) return geminiChat((tryN || 0) + 1);
-        if (!r.ok) {
-          var m = (d.error && d.error.message) || ('ошибка ' + r.status);
-          if (r.status === 429) m = 'лимит запросов Gemini, подождите минуту';
-          throw new Error('Gemini: ' + m);
-        }
-        var c = d.candidates && d.candidates[0];
-        if (!c || !c.content) throw new Error('Gemini не ответил' + (c && c.finishReason ? ' (' + c.finishReason + ')' : '') + ', попробуйте переформулировать');
-        if (tryN && S.data.ai) S.data.ai.model = model;
-        c.content.role = 'model';
-        return c.content;
-      });
+  function geminiChat() {
+    // в середине цепочки с инструментами модель не меняем
+    var midChain = S.chat.history.some(function (c) { return c.role === 'model'; }) && S.chat.model;
+    return geminiRequest({
+      systemInstruction: { parts: [{ text: agentSystem() }] },
+      contents: S.chat.history,
+      tools: [{ functionDeclarations: AGENT_TOOLS }],
+      generationConfig: { temperature: 0.3 }
+    }, {
+      model: midChain ? S.chat.model : null, sticky: !!midChain,
+      onStatus: function (t) { var m = S.chat.view.filter(function (x) { return x.tmp; })[0]; if (m) { m.text = t; drawChat(); } }
+    }).then(function (d) {
+      S.chat.model = S.aiModel;
+      var c = d.candidates && d.candidates[0];
+      if (!c || !c.content) throw new Error('Gemini не ответил' + (c && c.finishReason ? ' (' + c.finishReason + ')' : '') + ', попробуйте переформулировать');
+      c.content.role = 'model';
+      return c.content;
     });
   }
 
