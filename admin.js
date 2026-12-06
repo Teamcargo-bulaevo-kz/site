@@ -461,9 +461,9 @@
     var has = !!aiCfg().key;
     box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ai="back" type="button">‹ Назад</button><h1>Помощник</h1></div>' +
       (has ? '' : '<div class="card"><b>Подключение Gemini</b>' +
-        '<p class="muted">Вставьте ключ API Gemini (Google AI Studio → Get API key, начинается с <code>AIza</code>). ' +
+        '<p class="muted">Вставьте ключ API Gemini из Google AI Studio (aistudio.google.com/apikey). Админка сразу проверит его у Google. ' +
         'Он хранится зашифрованным вместе со ссылками Kaspi, расшифровать его можно только вашим логином и паролем.</p>' +
-        '<label class="field"><span>Ключ API</span><input id="ai-key" type="password" autocomplete="off" placeholder="AIza…"></label>' +
+        '<label class="field"><span>Ключ API</span><input id="ai-key" type="password" autocomplete="off" placeholder="ключ API"></label>' +
         '<button class="btn btn--primary btn--block" data-ai="save-key" type="button">Сохранить ключ</button></div>') +
       '<div class="card"><b>Новый товар по скриншотам</b>' +
         '<p class="muted">Скиньте скриншоты из Kaspi (цена, размеры, характеристики) и фото товара. Помощник заполнит карточку: название, описание, характеристики, размеры, цены с наценкой и выберет фото. Вы проверите и нажмёте «Добавить товар».</p>' +
@@ -514,6 +514,19 @@
       'Правила: цены бери только те, что видны или указаны в подсказке, не выдумывай. Если на скриншоте выбран один размер, а другие видны кнопками без цены — укажи их с kaspiPrice null. ' +
       'Фото выбирай без текста, цен и элементов интерфейса; рамка — только товар целиком.' +
       (hint ? '\nПодсказка владельца (важнее скриншотов): ' + hint : '');
+  }
+
+  // Проверяем ключ у Google: список моделей доступен с любым рабочим ключом
+  function checkGeminiKey(k) {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(k))
+      .catch(function () { throw new Error('Нет связи с Google. Проверьте интернет и попробуйте ещё раз'); })
+      .then(function (r) {
+        if (r.ok) return;
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          var m = (d.error && d.error.message) || ('ошибка ' + r.status);
+          throw new Error('Google не принял ключ: ' + m);
+        });
+      });
   }
 
   var AI_FALLBACK = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
@@ -1126,11 +1139,17 @@
       if (a === 'run') return runAi();
       if (a === 'reset-key') { delete S.data.ai; updateSavebar(); return showAi(); }
       if (a === 'save-key') {
-        var k = $('#ai-key').value.trim();
-        if (!/^AIza[\w-]{20,}$/.test(k)) return toast('Ключ должен начинаться с AIza…', 4000);
-        S.data.ai = { key: k, model: AI_MODEL }; updateSavebar();
-        toast('Ключ сохранён. Нажмите «Опубликовать», чтобы он работал и на других устройствах', 5000);
-        showAi();
+        var k = $('#ai-key').value.replace(/\s+/g, '');
+        if (k.length < 20) return toast('Ключ слишком короткий — скопируйте его целиком', 4000);
+        if (/^sk-/.test(k)) return toast('Это ключ не от Gemini (похож на OpenAI/OpenRouter). Нужен ключ из Google AI Studio', 6000);
+        el.disabled = true; el.textContent = 'Проверяю ключ…';
+        checkGeminiKey(k).then(function () {
+          S.data.ai = { key: k, model: AI_MODEL }; updateSavebar();
+          toast('Ключ работает и сохранён. Нажмите «Опубликовать», чтобы он был и на других устройствах', 5000);
+          showAi();
+        }).catch(function (err) {
+          toast(err.message, 8000); el.disabled = false; el.textContent = 'Сохранить ключ';
+        });
       }
       if (a === 'ai-del') { S.aiFiles.splice(Number(el.getAttribute('data-k')), 1); drawAiThumbs(); }
     });
