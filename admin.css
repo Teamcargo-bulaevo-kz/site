@@ -140,3 +140,8 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .plan li { margin: 5px 0; }
 .task .btn { flex: none; }
 .acc p { margin: 0 0 10px; }
+
+.btn--ai { margin-top: 10px; background: #1d1630; color: #c7b3ff; border: 1px solid #3b2d63; }
+.img-add--wide { width: 100%; height: 64px; margin: 10px 0; font-size: 14px; }
+#ai-thumbs { margin-bottom: 6px; }
+#ai-status { min-height: 18px; }

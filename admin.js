@@ -254,6 +254,7 @@
         : decryptData(r[2]).catch(function () { S.dataLost = true; return empty; });
       return dataP.then(function (d) {
         S.data = { links: d.links || {}, costs: d.costs || {}, meta: d.meta || {} };
+        if (d.ai) S.data.ai = d.ai;
         // у старых товаров дата добавления неизвестна: берём дату цены
         S.products.forEach(function (p) { if (!S.data.meta[p.id]) S.data.meta[p.id] = { added: p.priceDate || today() }; });
         // если прочитать не удалось, пустые данные всё равно должны сохраниться при публикации
@@ -325,7 +326,7 @@
 
   function showList() {
     S.edit = null;
-    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#list-view').hidden = false;
+    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#list-view').hidden = false;
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
     $('#q-markup').value = markup();
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
@@ -446,6 +447,140 @@
     var ids = {};
     collectTasks().forEach(function (t) { ids[t.i] = 1; });
     return Object.keys(ids).length;
+  }
+
+  /* ---------------- помощник (Gemini): товар по скриншотам ---------------- */
+
+  var AI_MODEL = 'gemini-flash-latest';
+  function aiCfg() { return S.data.ai || {}; }
+
+  function showAi() {
+    S.edit = null;
+    ['#list-view', '#edit-view', '#prices-view', '#tasks-view'].forEach(function (id) { $(id).hidden = true; });
+    var box = $('#ai-view'); box.hidden = false;
+    var has = !!aiCfg().key;
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ai="back" type="button">‹ Назад</button><h1>Помощник</h1></div>' +
+      (has ? '' : '<div class="card"><b>Подключение Gemini</b>' +
+        '<p class="muted">Вставьте ключ API Gemini (Google AI Studio → Get API key, начинается с <code>AIza</code>). ' +
+        'Он хранится зашифрованным вместе со ссылками Kaspi, расшифровать его можно только вашим логином и паролем.</p>' +
+        '<label class="field"><span>Ключ API</span><input id="ai-key" type="password" autocomplete="off" placeholder="AIza…"></label>' +
+        '<button class="btn btn--primary btn--block" data-ai="save-key" type="button">Сохранить ключ</button></div>') +
+      '<div class="card"><b>Новый товар по скриншотам</b>' +
+        '<p class="muted">Скиньте скриншоты из Kaspi (цена, размеры, характеристики) и фото товара. Помощник заполнит карточку: название, описание, характеристики, размеры, цены с наценкой и выберет фото. Вы проверите и нажмёте «Добавить товар».</p>' +
+        '<label class="img-add img-add--wide">+ Скриншоты и фото<input type="file" accept="image/*" multiple id="ai-files"></label>' +
+        '<div class="imgs" id="ai-thumbs"></div>' +
+        '<label class="field"><span>Подсказка (необязательно)</span><textarea id="ai-hint" placeholder="Например: только 150 см, цена Kaspi 4800, ссылка https://kaspi.kz/shop/p/…"></textarea></label>' +
+        '<button class="btn btn--primary btn--block" data-ai="run" type="button"' + (has ? '' : ' disabled') + '>Разобрать</button>' +
+        '<p class="muted" id="ai-status"></p>' +
+      '</div>' +
+      (has ? '<button class="bar__link" data-ai="reset-key" type="button">Сменить ключ Gemini</button>' : '');
+    S.aiFiles = [];
+    window.scrollTo(0, 0);
+  }
+
+  // уменьшаем для отправки (до 1600 px), возвращаем {b64, img}
+  function loadForAi(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onerror = function () { reject(new Error('Не удалось прочитать файл')); };
+      fr.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('Формат фото не поддерживается, сохраните как JPG')); };
+        img.onload = function () {
+          var k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+          var c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          resolve({ b64: c.toDataURL('image/jpeg', 0.85).split(',')[1], file: file, thumb: c.toDataURL('image/jpeg', 0.5) });
+        };
+        img.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function aiPrompt(hint) {
+    return 'Ты помощник интернет-магазина предзаказов в Казахстане. Товары закупаются на Kaspi.kz и продаются с наценкой.\n' +
+      'На изображениях — скриншоты карточки товара из приложения Kaspi и/или фото товара. Изображения пронумерованы с 0 в порядке передачи.\n' +
+      'Собери данные ОДНОГО товара и верни только JSON:\n' +
+      '{"title": "короткое понятное название на русском, без слов «новогодняя», без бренда магазина-продавца, можно бренд товара",\n' +
+      ' "section": "одна из категорий: ' + sections().join(', ') + ' (или новая короткая категория, если ни одна не подходит)",\n' +
+      ' "description": "1–2 простых предложения для покупателя, без рекламы и без цен",\n' +
+      ' "specs": {"Характеристика": "значение"} — 3–8 самых полезных характеристик со скриншотов, кратко,\n' +
+      ' "variants": [{"label": "размер/вариант, например «150 см» или «Набор»", "kaspiPrice": число в тенге или null}],\n' +
+      ' "kaspiUrl": "ссылка на товар Kaspi, если видна или есть в подсказке, иначе null",\n' +
+      ' "kaspiCode": "код товара Kaspi (цифры), если виден, иначе null",\n' +
+      ' "photo": {"image": номер изображения с лучшим чистым фото товара, "box_2d": [ymin, xmin, ymax, xmax] рамка вокруг самого товара в шкале 0–1000},\n' +
+      ' "notes": "что не удалось найти или в чём сомневаешься, коротко; пусто если всё ясно"}\n' +
+      'Правила: цены бери только те, что видны или указаны в подсказке, не выдумывай. Если на скриншоте выбран один размер, а другие видны кнопками без цены — укажи их с kaspiPrice null. ' +
+      'Фото выбирай без текста, цен и элементов интерфейса; рамка — только товар целиком.' +
+      (hint ? '\nПодсказка владельца (важнее скриншотов): ' + hint : '');
+  }
+
+  var AI_FALLBACK = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  function callGemini(parts, tryN) {
+    var cfg = aiCfg(), model = tryN ? AI_FALLBACK[tryN] : (cfg.model || AI_MODEL);
+    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (r.status === 404 && (tryN || 0) + 1 < AI_FALLBACK.length) return callGemini(parts, (tryN || 0) + 1);
+        if (!r.ok) {
+          var m = (d.error && d.error.message) || ('ошибка ' + r.status);
+          if (r.status === 400 && /API key/i.test(m)) m = 'ключ Gemini не подходит. Нажмите «Сменить ключ Gemini».';
+          if (r.status === 429) m = 'лимит запросов Gemini, попробуйте через минуту.';
+          throw new Error('Gemini: ' + m);
+        }
+        var c = d.candidates && d.candidates[0], t = c && c.content && c.content.parts && c.content.parts.map(function (p) { return p.text || ''; }).join('');
+        if (!t) throw new Error('Gemini ничего не ответил, попробуйте ещё раз');
+        if (tryN && S.data.ai) { S.data.ai.model = model; updateSavebar(); }
+        t = t.replace(/^```(?:json)?\s*|\s*```$/g, '');
+        try { return JSON.parse(t); } catch (e) { throw new Error('Gemini ответил не по формату, попробуйте ещё раз'); }
+      });
+    });
+  }
+
+  function runAi() {
+    var st = $('#ai-status'), btn = $('[data-ai="run"]');
+    if (!S.aiFiles.length) return toast('Добавьте скриншоты');
+    btn.disabled = true; st.textContent = 'Смотрю скриншоты… 10–30 секунд';
+    var hint = $('#ai-hint').value.trim();
+    var parts = [{ text: aiPrompt(hint) }];
+    S.aiFiles.forEach(function (f, k) { parts.push({ text: 'Изображение ' + k + ':' }); parts.push({ inline_data: { mime_type: 'image/jpeg', data: f.b64 } }); });
+    callGemini(parts).then(function (r) {
+      st.textContent = '';
+      buildDraft(r);
+    }).catch(function (e) {
+      st.textContent = e.message;
+    }).then(function () { if (btn) btn.disabled = false; });
+  }
+
+  function buildDraft(r) {
+    var secs = sections(), sec = secs.indexOf(r.section) !== -1 ? r.section : (secs[0] || 'Новый год');
+    var vs = (r.variants || []).filter(function (v) { return v && v.label; });
+    if (!vs.length) vs = [{ label: 'Шт', kaspiPrice: null }];
+    var link = r.kaspiUrl && /^https?:\/\/(www\.)?kaspi\.kz\//.test(r.kaspiUrl) ? r.kaspiUrl
+      : r.kaspiCode && /^\d{5,}$/.test(String(r.kaspiCode)) ? 'https://kaspi.kz/shop/p/-' + r.kaspiCode + '/' : '';
+    S.editIndex = -1; S.backTo = null;
+    S.edit = {
+      id: nextId(sec), section: sec, title: String(r.title || '').slice(0, 90), description: String(r.description || ''),
+      images: [], inStock: true, priceDate: today(), specs: {},
+      variants: vs.map(function (v) { var c = parseInt(v.kaspiPrice, 10) || 0; return { code: '', label: String(v.label).slice(0, 30), price: c ? withMarkup(c) : 0, _cost: c }; }),
+      _kaspi: link, _note: r.notes ? 'Помощник: ' + r.notes : ''
+    };
+    if (r.specs && typeof r.specs === 'object') Object.keys(r.specs).slice(0, 10).forEach(function (k) { if (r.specs[k] != null && r.specs[k] !== '') S.edit.specs[k] = String(r.specs[k]); });
+    fixCodes(S.edit);
+    // фото: открываем обрезку на выбранном изображении, рамка уже стоит вокруг товара
+    var ph = r.photo || {}, idx = parseInt(ph.image, 10), f = S.aiFiles[idx >= 0 && idx < S.aiFiles.length ? idx : 0];
+    var b = ph.box_2d;
+    if (f && b && b.length === 4) f.file._box = { y1: b[0] / 1000, x1: b[1] / 1000, y2: b[2] / 1000, x2: b[3] / 1000 };
+    $('#ai-view').hidden = true;
+    renderEditor();
+    var after = function () {
+      var miss = S.edit.variants.some(function (v) { return !v._cost; });
+      toast(miss ? 'Готово. Не у всех размеров нашлась цена Kaspi — впишите' : 'Карточка заполнена. Проверьте и нажмите «Добавить товар»', 5000);
+    };
+    if (f) addFiles([f.file], after); else after();
   }
 
   /* ---------------- экран «Обновить цены» ---------------- */
@@ -774,20 +909,21 @@
       fr.onload = function () {
         var img = new Image();
         img.onerror = function () { toast('Этот формат фото не поддерживается, сохраните как JPG', 4000); resolve(null); };
-        img.onload = function () { openCropper(img, resolve); };
+        img.onload = function () { openCropper(img, resolve, file._box); };
         img.src = fr.result;
       };
       fr.readAsDataURL(file);
     });
   }
 
-  function openCropper(img, done) {
+  function openCropper(img, done, init) {
     var box = $('#crop'), cv = $('#crop-canvas'), zoom = $('#crop-zoom'), ctx = cv.getContext('2d');
     var W = img.naturalWidth, H = img.naturalHeight, N = 600;
     cv.width = N; cv.height = N;
     var contain = N / Math.max(W, H), cover = N / Math.min(W, H);
     // масштаб и центр кадра в координатах фото
     var st = { s: contain, cx: W / 2, cy: H / 2 };
+    var zmax = cover * 3 / contain;
     var probe = document.createElement('canvas'); probe.width = W; probe.height = H;
     var pctx = probe.getContext('2d'); pctx.drawImage(img, 0, 0);
     function px(x, y) {
@@ -814,7 +950,14 @@
     }
     function render() { clampC(); draw(cv, N); }
     zoom.min = 0; zoom.max = 100; zoom.value = 0;
-    zoom.oninput = function () { var t = zoom.value / 100; st.s = contain * Math.pow(cover * 3 / contain, t); render(); };
+    // подсказка помощника: рамка вокруг товара (доли 0–1)
+    if (init) {
+      var bw = (init.x2 - init.x1) * W, bh = (init.y2 - init.y1) * H;
+      st.cx = (init.x1 + init.x2) / 2 * W; st.cy = (init.y1 + init.y2) / 2 * H;
+      st.s = Math.max(contain, Math.min(contain * zmax, N / (Math.max(bw, bh) * 1.06)));
+      zoom.value = Math.round(Math.log(st.s / contain) / Math.log(zmax) * 100);
+    }
+    zoom.oninput = function () { var t = zoom.value / 100; st.s = contain * Math.pow(zmax, t); render(); };
     var drag = null;
     cv.onpointerdown = function (e) { drag = { x: e.clientX, y: e.clientY, cx: st.cx, cy: st.cy }; cv.setPointerCapture(e.pointerId); };
     cv.onpointermove = function (e) {
@@ -841,7 +984,7 @@
       .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'foto';
   }
 
-  function addFiles(list) {
+  function addFiles(list, cb) {
     readForm();
     var p = S.edit;
     var files = Array.prototype.slice.call(list, 0, 5 - (p.images || []).length);
@@ -849,7 +992,7 @@
     files.reduce(function (chain, f) {
       return chain.then(function () { return cropFile(f); }).then(function (u) { if (u) urls.push(u); });
     }, Promise.resolve()).then(function () {
-      if (!urls.length) return;
+      if (!urls.length) { if (cb) cb(); return; }
       urls.forEach(function (url, k) {
         var path = 'images/' + slug(p.id + '-' + p.title) + '-' + Date.now().toString(36) + k + '.jpg';
         S.files[path] = { b64: url.split(',')[1], dataUrl: url };
@@ -857,6 +1000,7 @@
       });
       toast(urls.length > 1 ? 'Фото добавлены' : 'Фото добавлено');
       renderEditor();
+      if (cb) cb();
     }).catch(function (e) { toast(e.message, 4000); });
   }
 
@@ -973,6 +1117,34 @@
 
     $('#prices-btn').addEventListener('click', showPrices);
     $('#tasks-btn').addEventListener('click', showTasks);
+    $('#ai-btn').addEventListener('click', showAi);
+    var av = $('#ai-view');
+    av.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-ai]'); if (!el) return;
+      var a = el.getAttribute('data-ai');
+      if (a === 'back') return showList();
+      if (a === 'run') return runAi();
+      if (a === 'reset-key') { delete S.data.ai; updateSavebar(); return showAi(); }
+      if (a === 'save-key') {
+        var k = $('#ai-key').value.trim();
+        if (!/^AIza[\w-]{20,}$/.test(k)) return toast('Ключ должен начинаться с AIza…', 4000);
+        S.data.ai = { key: k, model: AI_MODEL }; updateSavebar();
+        toast('Ключ сохранён. Нажмите «Опубликовать», чтобы он работал и на других устройствах', 5000);
+        showAi();
+      }
+      if (a === 'ai-del') { S.aiFiles.splice(Number(el.getAttribute('data-k')), 1); drawAiThumbs(); }
+    });
+    av.addEventListener('change', function (e) {
+      if (e.target.id !== 'ai-files' || !e.target.files.length) return;
+      var files = Array.prototype.slice.call(e.target.files, 0, 8 - S.aiFiles.length);
+      Promise.all(files.map(loadForAi)).then(function (r) { S.aiFiles = S.aiFiles.concat(r); drawAiThumbs(); e.target.value = ''; })
+        .catch(function (err) { toast(err.message, 4000); });
+    });
+    function drawAiThumbs() {
+      $('#ai-thumbs').innerHTML = S.aiFiles.map(function (f, k) {
+        return '<div class="img-item"><img src="' + f.thumb + '" alt=""><button type="button" data-ai="ai-del" data-k="' + k + '">×</button></div>';
+      }).join('');
+    }
     $('#tasks-view').addEventListener('click', function (e) {
       var el = e.target.closest('[data-ta]'); if (!el) return;
       var a = el.getAttribute('data-ta');
