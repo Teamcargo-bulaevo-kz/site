@@ -9,3 +9,4 @@ node_modules
 .wrangler
 STATUS.md
 worker.js
+admin-crm.json

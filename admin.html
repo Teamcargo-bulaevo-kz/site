@@ -71,7 +71,10 @@
       <button class="btn btn--primary" id="add-btn" type="button">+ Товар</button>
     </div>
     <button class="btn btn--block btn--prices" id="prices-btn" type="button">Обновить цены</button>
-    <button class="btn btn--block btn--ai" id="ai-btn" type="button">🤖 Помощник</button>
+    <div class="grid2 top-btns">
+      <button class="btn btn--ai" id="ai-btn" type="button">🤖 Помощник</button>
+      <button class="btn btn--orders" id="orders-btn" type="button">📋 Заказы</button>
+    </div>
     <button class="btn btn--block btn--tasks" id="tasks-btn" type="button">План и ревизия</button>
     <div class="card calc-box">
       <div class="calc-box__head"><b>Калькулятор</b><label class="calc-box__m">наценка <input id="q-markup" type="number" inputmode="numeric">%</label></div>
@@ -86,6 +89,9 @@
 
   <!-- Быстрое обновление цен -->
   <section class="wrap" id="prices-view" hidden></section>
+
+  <!-- Заказы клиентов -->
+  <section class="wrap" id="orders-view" hidden></section>
 
   <!-- Помощник: чат -->
   <section class="wrap" id="chat-view" hidden></section>

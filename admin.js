@@ -261,6 +261,7 @@
         S.origData = S.dataLost ? '' : JSON.stringify(S.data);
         snapshotBase();
         updateSavebar();
+        return S.crm ? null : loadCrm();
       });
     });
   }
@@ -326,7 +327,7 @@
 
   function showList() {
     S.edit = null;
-    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#chat-view').hidden = true; $('#list-view').hidden = false;
+    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#chat-view').hidden = true; $('#orders-view').hidden = true; $('#list-view').hidden = false;
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
     $('#q-markup').value = markup();
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
@@ -351,6 +352,8 @@
     $('#list').innerHTML = html || '<p class="muted" style="margin-top:20px">Товаров нет. Нажмите «+ Товар».</p>';
     var stale = S.products.filter(isStale).length;
     $('#prices-btn').innerHTML = 'Обновить цены' + (stale ? ' <b class="count">' + stale + '</b>' : '');
+    var oc = S.crm ? S.crm.orders.filter(function (o) { return o.status !== 'done' && o.status !== 'cancelled'; }).length : 0;
+    $('#orders-btn').innerHTML = '📋 Заказы' + (oc ? ' <b class="count count--soft">' + oc + '</b>' : '');
     var tc = taskCount();
     $('#tasks-btn').innerHTML = 'План и ревизия' + (tc ? ' <b class="count count--soft">' + tc + '</b>' : '');
     window.scrollTo(0, 0);
@@ -452,7 +455,7 @@
   /* ---------------- помощник (Gemini): товар по скриншотам ---------------- */
 
   var AI_MODEL = 'gemini-flash-latest';
-  function aiCfg() { return S.data.ai || {}; }
+  function aiCfg() { return (S.crm && S.crm.ai) || S.data.ai || {}; }
 
   function showAi() {
     S.edit = null;
@@ -632,6 +635,179 @@
     if (f) addFiles([f.file], after); else after();
   }
 
+  /* ---------------- заказы и память помощника (admin-crm.json, сохраняется сразу) ---------------- */
+
+  var CRM_FILE = 'admin-crm.json';
+  var ORDER_STATUS = [
+    ['new', 'Новый', 'клиент заказал, ещё не выкуплен'],
+    ['ordered', 'Заказан на Kaspi', 'выкуплен, едет'],
+    ['arrived', 'Пришёл', 'у вас на руках, отдать клиенту'],
+    ['done', 'Отдан', 'клиент забрал'],
+    ['cancelled', 'Отменён', '']
+  ];
+  function statusName(s) { for (var i = 0; i < ORDER_STATUS.length; i++) if (ORDER_STATUS[i][0] === s) return ORDER_STATUS[i][1]; return s; }
+  function emptyCrm() { return { orders: [], memory: [], nextNo: 1 }; }
+
+  function loadCrm() {
+    return getFileOpt(CRM_FILE).then(function (t) {
+      S.crmSha = null;
+      if (!t || !S.dataKey) { S.crm = emptyCrm(); return; }
+      return decryptData(t).then(function (d) {
+        S.crm = { orders: d.orders || [], memory: d.memory || [], nextNo: d.nextNo || ((d.orders || []).length + 1) };
+        if (d.ai) S.crm.ai = d.ai;
+      }).catch(function () { S.crm = emptyCrm(); S.crmLost = true; });
+    });
+  }
+
+  // Сохраняем с задержкой, одним коммитом в файл admin-crm.json (каталог при этом не публикуется)
+  var crmTimer = null;
+  function saveCrm() {
+    clearTimeout(crmTimer);
+    setCrmState('Сохраняю…');
+    crmTimer = setTimeout(doSaveCrm, 1500);
+  }
+  function doSaveCrm() {
+    if (S.crmSaving) { S.crmAgain = true; return; }
+    S.crmSaving = true;
+    var path = '/repos/' + S.repo + '/contents/' + CRM_FILE;
+    encryptData(S.crm).then(function (text) {
+      return gh('GET', path + '?ref=' + encodeURIComponent(S.branch) + '&t=' + Date.now()).then(function (d) { return d.sha; }, function (e) { if (e.status === 404) return null; throw e; })
+        .then(function (sha) {
+          var body = { message: 'Админка: заказы и память помощника', content: b64encodeUtf8(text), branch: S.branch };
+          if (sha) body.sha = sha;
+          return gh('PUT', path, body);
+        });
+    }).then(function () { setCrmState('Сохранено ✓'); }, function (e) { setCrmState('Не сохранилось: ' + e.message + ' — повторю'); setTimeout(saveCrm, 8000); })
+      .then(function () { S.crmSaving = false; if (S.crmAgain) { S.crmAgain = false; doSaveCrm(); } });
+  }
+  function setCrmState(t) { S.crmState = t; $all('.crm-state').forEach(function (el) { el.textContent = t; }); }
+
+  function orderTotals(o) {
+    var sum = 0, cost = 0, known = true;
+    (o.items || []).forEach(function (it) {
+      var q = it.qty || 1; sum += (it.price || 0) * q;
+      if (it.cost) cost += it.cost * q; else known = false;
+    });
+    return { sum: sum, profit: known && sum ? sum - cost : null };
+  }
+  function findOrder(no) {
+    no = parseInt(String(no).replace(/\D/g, ''), 10);
+    for (var i = 0; i < S.crm.orders.length; i++) if (S.crm.orders[i].no === no) return S.crm.orders[i];
+    throw new Error('Заказ №' + no + ' не найден');
+  }
+  // позиция заказа: по коду варианта подтягиваем название, цену и цену Kaspi
+  function makeItem(it) {
+    var code = String(it.code || '').toUpperCase(), hit = null;
+    if (code) S.products.forEach(function (p) { p.variants.forEach(function (v) { if (v.code.toUpperCase() === code) hit = { p: p, v: v }; }); });
+    var c = hit && S.data.costs[hit.v.code];
+    return {
+      code: hit ? hit.v.code : (code || ''),
+      title: it.title || (hit ? hit.p.title + (hit.p.variants.length > 1 ? ', ' + hit.v.label : '') : '') || 'Товар',
+      qty: Math.max(1, parseInt(it.qty, 10) || 1),
+      price: parseInt(it.price, 10) || (hit ? hit.v.price : 0),
+      cost: parseInt(it.cost, 10) || (c ? c.p : 0)
+    };
+  }
+  function addOrder(a) {
+    if (!a.client) throw new Error('Укажите клиента');
+    var o = { no: S.crm.nextNo++, client: String(a.client).trim(), phone: String(a.phone || '').trim(), status: a.status || 'new',
+      items: (a.items || []).map(makeItem), note: String(a.note || ''), created: today(), updated: today(), log: [today() + ': создан'] };
+    S.crm.orders.unshift(o); saveCrm();
+    return o;
+  }
+  function setOrderStatus(o, st) {
+    if (o.status === st) return;
+    o.status = st; o.updated = today(); o.log = (o.log || []).concat(today() + ': ' + statusName(st));
+  }
+  function orderLine(o) {
+    var t = orderTotals(o);
+    return '№' + o.no + ' ' + o.client + ' — ' + (o.items || []).map(function (i) { return i.title + (i.qty > 1 ? ' ×' + i.qty : ''); }).join(', ') + ' — ' + statusName(o.status) + (t.sum ? ', ' + money(t.sum) : '');
+  }
+
+  function showOrders(filter) {
+    S.edit = null;
+    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#ai-view', '#chat-view'].forEach(function (id) { $(id).hidden = true; });
+    var box = $('#orders-view'); box.hidden = false;
+    S.ordFilter = filter || S.ordFilter || 'active';
+    var list = S.crm.orders.filter(function (o) {
+      return S.ordFilter === 'all' || (S.ordFilter === 'active' ? o.status !== 'done' && o.status !== 'cancelled' : o.status === S.ordFilter);
+    });
+    var act = S.crm.orders.filter(function (o) { return o.status !== 'done' && o.status !== 'cancelled'; });
+    var profit = 0; S.crm.orders.forEach(function (o) { if (o.status === 'done') { var t = orderTotals(o); profit += t.profit || 0; } });
+    var html = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-or="back" type="button">‹ Назад</button><h1>Заказы</h1>' +
+      '<button class="btn btn--primary btn--small" data-or="new" type="button">+ Заказ</button></div>' +
+      '<p class="muted">В работе: <b>' + act.length + '</b> · отдано: ' + S.crm.orders.filter(function (o) { return o.status === 'done'; }).length +
+      (profit ? ' · прибыль с отданных: <b>' + money(profit) + '</b>' : '') + ' · <span class="crm-state">' + esc(S.crmState || '') + '</span></p>' +
+      '<div class="chips">' + [['active', 'В работе'], ['new', 'Новые'], ['ordered', 'Заказаны'], ['arrived', 'Пришли'], ['done', 'Отданы'], ['all', 'Все']].map(function (f) {
+        return '<button type="button" class="chip' + (S.ordFilter === f[0] ? ' chip--on' : '') + '" data-or="filter" data-f="' + f[0] + '">' + f[1] + '</button>';
+      }).join('') + '</div>';
+    if (!list.length) html += '<p class="muted" style="margin-top:16px">Здесь пусто. Нажмите «+ Заказ» или скажите помощнику: «запиши заказ: Айгуль, гирлянда 50 м и 2 набора шаров».</p>';
+    list.forEach(function (o) {
+      var t = orderTotals(o), i = ORDER_STATUS.map(function (s) { return s[0]; }).indexOf(o.status), next = ORDER_STATUS[i + 1];
+      html += '<div class="ord ord--' + o.status + '" data-no="' + o.no + '">' +
+        '<div class="ord__head"><b>№' + o.no + ' · ' + esc(o.client) + '</b><span class="ord__st">' + esc(statusName(o.status)) + '</span></div>' +
+        (o.phone ? '<a class="ord__phone" href="https://wa.me/' + esc(o.phone.replace(/\D/g, '').replace(/^8/, '7')) + '" target="_blank" rel="noopener">' + esc(o.phone) + '</a>' : '') +
+        '<ul>' + (o.items || []).map(function (it) { return '<li>' + esc(it.title) + (it.qty > 1 ? ' × ' + it.qty : '') + (it.price ? ' — ' + money(it.price * it.qty) : '') + '</li>'; }).join('') + '</ul>' +
+        (o.note ? '<p class="muted">' + esc(o.note) + '</p>' : '') +
+        '<div class="ord__foot"><span class="muted">' + (t.sum ? 'Сумма ' + money(t.sum) : '') + (t.profit != null ? ' · прибыль ' + money(t.profit) : '') + ' · ' + esc(shortDate(o.created)) + '</span></div>' +
+        '<div class="pc__actions">' +
+          (next && o.status !== 'cancelled' && next[0] !== 'cancelled' ? '<button class="btn btn--small" data-or="next" type="button">→ ' + esc(next[1]) + '</button>' : '') +
+          '<button class="btn btn--ghost btn--small" data-or="edit" type="button">Изменить</button></div>' +
+      '</div>';
+    });
+    box.innerHTML = html;
+    window.scrollTo(0, 0);
+  }
+
+  function orderForm(o) {
+    var isNew = !o;
+    o = o || { client: '', phone: '', items: [{ code: '', title: '', qty: 1, price: 0 }], note: '', status: 'new' };
+    var opts = '<option value="">— свой текст —</option>' + S.products.map(function (p) {
+      return p.variants.map(function (v) { return '<option value="' + esc(v.code) + '">' + esc(p.title + (p.variants.length > 1 ? ', ' + v.label : '') + ' — ' + money(v.price)) + '</option>'; }).join('');
+    }).join('');
+    S.ordEdit = { o: o, isNew: isNew };
+    var box = $('#orders-view');
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-or="cancel-form" type="button">‹ Назад</button><h1>' + (isNew ? 'Новый заказ' : 'Заказ №' + o.no) + '</h1></div>' +
+      '<div class="card">' +
+        '<label class="field"><span>Клиент *</span><input id="of-client" value="' + esc(o.client) + '" placeholder="Айгуль, соседка"></label>' +
+        '<label class="field"><span>Телефон / WhatsApp</span><input id="of-phone" type="tel" value="' + esc(o.phone) + '" placeholder="8 705 …"></label>' +
+        '<label class="field"><span>Статус</span><select id="of-status">' + ORDER_STATUS.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === o.status ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
+      '</div><h2>Что заказал</h2><div id="of-items">' +
+      (o.items.length ? o.items : [{ code: '', title: '', qty: 1, price: 0 }]).map(function (it, k) {
+        return '<div class="card of-item" data-k="' + k + '">' +
+          '<select data-it="code">' + opts.replace('value="' + esc(it.code) + '"', 'value="' + esc(it.code) + '" selected') + '</select>' +
+          '<input data-it="title" value="' + esc(it.title) + '" placeholder="или своими словами: набор шаров красный">' +
+          '<div class="grid3s"><label class="field"><span>Кол-во</span><input data-it="qty" type="number" inputmode="numeric" value="' + (it.qty || 1) + '"></label>' +
+          '<label class="field"><span>Цена клиенту</span><input data-it="price" type="number" inputmode="numeric" value="' + (it.price || '') + '"></label>' +
+          '<label class="field"><span>Цена Kaspi</span><input data-it="cost" type="number" inputmode="numeric" value="' + (it.cost || '') + '"></label></div>' +
+          '<button type="button" class="bar__link" data-or="item-del">Убрать позицию</button></div>';
+      }).join('') + '</div>' +
+      '<button class="btn btn--ghost btn--small" data-or="item-add" type="button">+ Позиция</button>' +
+      '<label class="field"><span>Заметка</span><textarea id="of-note" placeholder="Когда отдать, предоплата, адрес…">' + esc(o.note || '') + '</textarea></label>' +
+      '<button class="btn btn--primary btn--block" data-or="save" type="button">Сохранить</button>' +
+      (isNew ? '' : '<button class="btn btn--danger btn--block" data-or="delete" type="button">Удалить заказ</button>') +
+      (o.log && o.log.length ? '<p class="muted">История: ' + esc(o.log.join(' · ')) + '</p>' : '');
+    window.scrollTo(0, 0);
+  }
+  function readOrderForm() {
+    var items = $all('.of-item').map(function (el) {
+      var g = function (n) { return $('[data-it="' + n + '"]', el).value.trim(); };
+      return { code: g('code'), title: g('title'), qty: g('qty'), price: g('price'), cost: g('cost') };
+    }).filter(function (it) { return it.code || it.title; });
+    return { client: $('#of-client').value.trim(), phone: $('#of-phone').value.trim(), status: $('#of-status').value, note: $('#of-note').value.trim(), items: items };
+  }
+
+  function showMemory() {
+    var box = $('#chat-view');
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ch="back-chat" type="button">‹ Чат</button><h1>Память помощника</h1></div>' +
+      '<p class="muted">Это помощник помнит между разговорами. Можно дописать самому или удалить лишнее. Сохраняется сразу (<span class="crm-state">' + esc(S.crmState || '') + '</span>).</p>' +
+      (S.crm.memory.length ? S.crm.memory.map(function (m, k) {
+        return '<div class="row mem"><div class="row__body"><div class="mem__t">' + esc(m.t) + '</div><div class="row__meta">' + esc(shortDate(m.d)) + '</div></div>' +
+          '<button class="icon-x" data-ch="mem-del" data-k="' + k + '" type="button">×</button></div>';
+      }).join('') : '<p class="muted">Пока пусто. Скажите помощнику «запомни: …» — или он сам будет записывать важное.</p>') +
+      '<div class="link-row" style="margin-top:12px"><input id="mem-new" placeholder="Например: со школы №2 берём подарки к 25 декабря"><button class="btn btn--small" data-ch="mem-add" type="button">Добавить</button></div>';
+  }
+
   /* ---------------- помощник-чат (Gemini с инструментами) ---------------- */
 
   // Квадратное фото 800×800 по рамке товара (доли 0–1); поля заливаются цветом фона
@@ -719,6 +895,21 @@
       parameters: { type: 'OBJECT', properties: {} } },
     { name: 'mark_reviewed', description: 'Отметить ревизию карточек (проверены сегодня).',
       parameters: { type: 'OBJECT', properties: { ids: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['ids'] } },
+    { name: 'list_orders', description: 'Заказы клиентов. status: new (новый), ordered (заказан на Kaspi), arrived (пришёл), done (отдан), cancelled, active (все незавершённые), all. По умолчанию active.',
+      parameters: { type: 'OBJECT', properties: { status: { type: 'STRING' }, query: { type: 'STRING', description: 'поиск по клиенту или товару' } } } },
+    { name: 'add_order', description: 'Записать новый заказ клиента. items: code — код варианта товара из каталога (если товар есть на сайте), иначе title своими словами; qty; price — цена клиенту, если отличается от сайта; cost — цена Kaspi, если известна.',
+      parameters: { type: 'OBJECT', properties: { client: { type: 'STRING' }, phone: { type: 'STRING' }, status: { type: 'STRING' }, note: { type: 'STRING' },
+        items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, title: { type: 'STRING' }, qty: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cost: { type: 'NUMBER' } } } } }, required: ['client', 'items'] } },
+    { name: 'update_order', description: 'Изменить заказ по номеру: статус, клиент, телефон, заметка (note заменяет, add_note дописывает), items — заменить позиции, add_items — добавить позиции.',
+      parameters: { type: 'OBJECT', properties: { no: { type: 'NUMBER' }, status: { type: 'STRING' }, client: { type: 'STRING' }, phone: { type: 'STRING' }, note: { type: 'STRING' }, add_note: { type: 'STRING' },
+        items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, title: { type: 'STRING' }, qty: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cost: { type: 'NUMBER' } } } },
+        add_items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, title: { type: 'STRING' }, qty: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cost: { type: 'NUMBER' } } } } }, required: ['no'] } },
+    { name: 'delete_order', description: 'Удалить заказ (только по прямой просьбе; обычно лучше статус cancelled).',
+      parameters: { type: 'OBJECT', properties: { no: { type: 'NUMBER' } }, required: ['no'] } },
+    { name: 'remember', description: 'Записать в долгую память то, что пригодится потом: предпочтения и правила владельца, договорённости, факты о клиентах и поставщиках. Коротко, одной фразой.',
+      parameters: { type: 'OBJECT', properties: { text: { type: 'STRING' } }, required: ['text'] } },
+    { name: 'forget', description: 'Удалить запись из памяти по номеру (номера видны в списке памяти).',
+      parameters: { type: 'OBJECT', properties: { n: { type: 'NUMBER' } }, required: ['n'] } },
     { name: 'get_site', description: 'Настройки сайта: категории, баннеры, текст «О продавце», наценка.',
       parameters: { type: 'OBJECT', properties: {} } },
     { name: 'update_site', description: 'Изменить настройки сайта: banners (список {title,text,emoji,link}), about, markupPercent, add_section {name,prefix 2–3 латинские буквы,icon}.',
@@ -809,6 +1000,45 @@
       (a.ids || []).forEach(function (id) { try { var p = S.products[findP(id)]; (S.data.meta[p.id] || (S.data.meta[p.id] = {})).rev = today(); ok.push(p.id); } catch (e) { /* пропускаем */ } });
       return { ok: true, reviewed: ok, log: 'Ревизия: ' + ok.join(', ') };
     },
+    list_orders: function (a) {
+      var st = a.status || 'active', q = String(a.query || '').toLowerCase();
+      var list = S.crm.orders.filter(function (o) {
+        var okS = st === 'all' || (st === 'active' ? o.status !== 'done' && o.status !== 'cancelled' : o.status === st);
+        var okQ = !q || (o.client + ' ' + o.phone + ' ' + (o.items || []).map(function (i) { return i.title; }).join(' ')).toLowerCase().indexOf(q) !== -1;
+        return okS && okQ;
+      });
+      return { orders: list.map(function (o) { var t = orderTotals(o); return { no: o.no, client: o.client, phone: o.phone, status: o.status, items: o.items, note: o.note, created: o.created, updated: o.updated, sum: t.sum, profit: t.profit }; }) };
+    },
+    add_order: function (a) { var o = addOrder(a); return { ok: true, no: o.no, log: 'Заказ ' + orderLine(o) }; },
+    update_order: function (a) {
+      var o = findOrder(a.no), ch = [];
+      if (a.client) { o.client = String(a.client); ch.push('клиент'); }
+      if (a.phone != null) { o.phone = String(a.phone); ch.push('телефон'); }
+      if (a.items) { o.items = a.items.map(makeItem); ch.push('позиции'); }
+      if (a.add_items) { o.items = (o.items || []).concat(a.add_items.map(makeItem)); ch.push('+позиции'); }
+      if (a.note != null) { o.note = String(a.note); ch.push('заметка'); }
+      if (a.add_note) { o.note = (o.note ? o.note + '\n' : '') + today() + ': ' + a.add_note; ch.push('заметка'); }
+      if (a.status) {
+        if (!ORDER_STATUS.some(function (x) { return x[0] === a.status; })) throw new Error('Статус: new, ordered, arrived, done или cancelled');
+        setOrderStatus(o, a.status); ch.push('статус');
+      }
+      o.updated = today(); saveCrm();
+      return { ok: true, log: 'Заказ ' + orderLine(o) + ' (' + ch.join(', ') + ')' };
+    },
+    delete_order: function (a) {
+      var o = findOrder(a.no); S.crm.orders.splice(S.crm.orders.indexOf(o), 1); saveCrm();
+      return { ok: true, log: 'Удалён заказ №' + o.no + ' ' + o.client };
+    },
+    remember: function (a) {
+      var t = String(a.text || '').trim(); if (!t) throw new Error('пустая заметка');
+      S.crm.memory.push({ d: today(), t: t.slice(0, 300) }); if (S.crm.memory.length > 150) S.crm.memory.shift(); saveCrm();
+      return { ok: true, log: 'Запомнил: ' + t };
+    },
+    forget: function (a) {
+      var i = parseInt(a.n, 10) - 1, m = S.crm.memory[i]; if (!m) throw new Error('нет записи №' + a.n);
+      S.crm.memory.splice(i, 1); saveCrm();
+      return { ok: true, log: 'Забыл: ' + m.t };
+    },
     get_site: function () {
       return { sections: S.config.sections || [], banners: S.config.banners || [], about: S.config.about || '', markupPercent: markup(), pricesUpdatedAt: S.config.pricesUpdatedAt };
     },
@@ -830,27 +1060,48 @@
   function dropImageAgent(path) { var keep = S.editIndex; S.editIndex = -1; dropImage(path); S.editIndex = keep; }
 
   function agentSystem() {
-    return 'Ты — помощник владельца магазина предзаказов «Заказы Булаево» (Булаево, Казахстан). Работаешь внутри админки сайта-каталога и меняешь каталог через инструменты.\n' +
-      'Как устроен бизнес: товары покупаются на Kaspi.kz и продаются клиентам с наценкой ' + markup() + '% (цена клиенту = цена Kaspi + наценка, округление вверх до 100 ₸ — инструменты считают сами). Клиент заказывает через WhatsApp.\n' +
-      'Сегодня ' + today() + '. Категории: ' + sections().join(', ') + '.\n' +
-      'Правила:\n' +
-      '- Отвечай по-русски, коротко и по делу. В конце перечисли, что изменил.\n' +
-      '- Сначала смотри данные (list_products / get_product / get_tasks), потом меняй. Не выдумывай цены и характеристики: бери только со скриншотов или из слов владельца.\n' +
-      '- Если не ясно, какой товар или какая цена — спроси.\n' +
-      '- Удаляй товары только по прямой просьбе. Перед массовыми изменениями (больше 5 товаров) кратко скажи план и выполни.\n' +
-      '- Описание: 1–2 простых предложения без рекламы и без цен. Название — короткое и понятное.\n' +
-      '- Изображения из чата пронумерованы с 0 по порядку загрузки. Для фото товара выбирай чистое фото без текста и интерфейса, рамку — вокруг товара.\n' +
-      '- Все изменения — черновик: на сайте они появятся, когда владелец нажмёт «Опубликовать» внизу. Напоминай об этом после изменений.\n' +
-      '- Ты не меняешь код и дизайн сайта, только каталог и настройки через инструменты. Если просят то, чего инструменты не умеют, так и скажи.';
+    var mem = (S.crm.memory || []).map(function (m, k) { return (k + 1) + '. [' + m.d + '] ' + m.t; }).join('\n');
+    var act = S.crm.orders.filter(function (o) { return o.status !== 'done' && o.status !== 'cancelled'; });
+    return [
+      'Ты — помощник Максима, владельца небольшого магазина предзаказов «Заказы Булаево» (г. Булаево, СКО, Казахстан). Ты работаешь внутри админки его сайта-каталога и сам делаешь работу через инструменты. Ты — как толковый сотрудник: делаешь, а не советуешь.',
+      '',
+      'КАК УСТРОЕН БИЗНЕС',
+      '- Товары выкупаются на Kaspi.kz и перепродаются в Булаево с наценкой ' + markup() + '% (цена клиенту = цена Kaspi + наценка, округление вверх до 100 ₸ — инструменты считают сами).',
+      '- Клиент выбирает товар на сайте и пишет в WhatsApp. Предоплату не берём. Порядок: заявка → подтвердить цену на Kaspi → выждать день (вдруг клиент передумает) → выкупить на Kaspi → товар пришёл → отдать клиенту, получить деньги.',
+      '- Статусы заказа: new (новый) → ordered (заказан на Kaspi) → arrived (пришёл) → done (отдан) или cancelled (отменён).',
+      '- Сейчас сезон Нового года: ёлки, гирлянды, игрушки, подарки. На Kaspi бесплатная доставка от 5 000 ₸.',
+      '',
+      'ЧТО ТЫ УМЕЕШЬ',
+      '- Каталог: смотреть, добавлять (в т.ч. по скриншотам Kaspi), менять, удалять товары; размеры и цены; фото из скриншотов; наличие; заметки; ревизия; баннеры, «О продавце», категории, наценка.',
+      '- Заказы клиентов: записывать, менять статус, дописывать заметки, считать суммы и прибыль.',
+      '- Долгая память: remember / forget. Память сохраняется между разговорами.',
+      '',
+      'ПРАВИЛА',
+      '- Пиши по-русски, коротко, без воды. В конце — что сделал (1–3 строки). Не пересказывай то, что уже видно в строках «✓».',
+      '- Сначала смотри данные инструментами, потом меняй. Не выдумывай цены, размеры, характеристики и имена: только со скриншотов или со слов Максима. Если неясно — один короткий уточняющий вопрос.',
+      '- Если Максим просит сделать — делай сразу, без «могу ли я». Удаление товаров и заказов — только по прямой просьбе. Для больших изменений (больше 5 товаров) — одной строкой план и делай.',
+      '- Заказы: когда Максим пишет «клиент взял…», «запиши…», «пришло…», «отдал…» — сразу записывай или меняй статус. Товар из каталога указывай кодом варианта (code), чтобы подтянулись цены. Если клиент без имени — подпиши так, как назвал Максим («клиент 5», «соседка»).',
+      '- Память: если узнал что-то полезное надолго (правило Максима, договорённость, предпочтение клиента, поставщик, решение) — сразу remember, одной фразой. Не записывай то, что уже есть в каталоге или заказах. Устаревшее — forget.',
+      '- Каталог меняется черновиком: на сайте появится после кнопки «Опубликовать» внизу — напоминай об этом после правок каталога. Заказы и память сохраняются сразу сами.',
+      '- Описание товара: 1–2 простых предложения без рекламы и без цен. Название — короткое, понятное, без лишних слов.',
+      '- Изображения в чате пронумерованы с 0. Для фото товара выбирай чистое фото без текста и интерфейса, рамку — вокруг товара.',
+      '- Код и дизайн сайта ты не меняешь. Если просят то, чего не умеешь, — так и скажи и предложи, как сделать иначе.',
+      '',
+      'СЕГОДНЯ: ' + today() + '. Категории: ' + sections().join(', ') + '. Товаров: ' + S.products.length + '. Заказов в работе: ' + act.length + '.',
+      act.length ? 'Заказы в работе:\n' + act.slice(0, 30).map(orderLine).join('\n') : '',
+      '',
+      'ПАМЯТЬ (твои записи):\n' + (mem || '(пока пусто)')
+    ].join('\n');
   }
 
   function showChat() {
     S.edit = null;
-    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#ai-view'].forEach(function (id) { $(id).hidden = true; });
+    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#ai-view', '#orders-view'].forEach(function (id) { $(id).hidden = true; });
     var box = $('#chat-view'); box.hidden = false;
     if (!aiCfg().key) { showAi(); return; }
-    if (!S.chat) S.chat = { history: [], images: [], n: 0, view: [] };
+    if (!S.chat) S.chat = loadChat();
     box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ch="back" type="button">‹ Назад</button><h1>Помощник</h1>' +
+      '<button class="btn btn--ghost btn--small" data-ch="memory" type="button">🧠 ' + S.crm.memory.length + '</button>' +
       '<button class="btn btn--ghost btn--small" data-ch="new" type="button">Новый чат</button></div>' +
       '<div class="chat" id="chat-log"></div>' +
       '<div class="chat-input"><div class="imgs" id="chat-pending"></div>' +
@@ -862,8 +1113,30 @@
     drawChat();
   }
 
+  // Переписка хранится на этом устройстве (без картинок), долгая память — в admin-crm.json
+  function loadChat() {
+    var c = { history: [], images: [], n: 0, view: [] };
+    try { var d = JSON.parse(localStorage.getItem('adm_chat') || 'null'); if (d) { c.history = d.history || []; c.view = d.view || []; c.model = d.model; } } catch (e) { /* пусто */ }
+    return c;
+  }
+  function storeChat() {
+    var h = S.chat.history.map(function (c) {
+      return { role: c.role, parts: (c.parts || []).map(function (p) { return p.inline_data ? { text: '[изображение — в этом разговоре уже недоступно]' } : p; }) };
+    });
+    // оставляем последние ~40 сообщений, начиная с реплики владельца
+    if (h.length > 40) {
+      var k = h.length - 40;
+      while (k < h.length && !(h[k].role === 'user' && h[k].parts.some(function (p) { return p.text && !p.functionResponse; }))) k++;
+      h = h.slice(k);
+    }
+    var v = S.chat.view.filter(function (m) { return !m.tmp; }).slice(-80).map(function (m) { return { kind: m.kind, text: m.text }; });
+    try { localStorage.setItem('adm_chat', JSON.stringify({ history: h, view: v, model: S.chat.model })); }
+    catch (e) { try { localStorage.setItem('adm_chat', JSON.stringify({ history: h.slice(-10), view: v.slice(-20) })); } catch (e2) { /* нет места */ } }
+  }
+
   function drawChat() {
     var log = $('#chat-log'); if (!log) return;
+    var mb = $('[data-ch="memory"]'); if (mb) mb.textContent = '🧠 ' + S.crm.memory.length;
     log.innerHTML = S.chat.view.length ? S.chat.view.map(function (m) {
       if (m.kind === 'act') return '<div class="msg msg--act">' + esc(m.text) + '</div>';
       return '<div class="msg msg--' + m.kind + '">' + (m.imgs ? '<div class="msg__imgs">' + m.imgs.map(function (t) { return '<img src="' + t + '" alt="">'; }).join('') + '</div>' : '') +
@@ -897,6 +1170,7 @@
     }).then(function () {
       S.chat.busy = false;
       S.chat.view = S.chat.view.filter(function (m) { return !m.tmp; });
+      storeChat();
       updateSavebar(); drawChat();
     });
   }
@@ -1483,13 +1757,64 @@
     $('#prices-btn').addEventListener('click', showPrices);
     $('#tasks-btn').addEventListener('click', showTasks);
     $('#ai-btn').addEventListener('click', showChat);
+    $('#orders-btn').addEventListener('click', function () { showOrders(); });
+    var ov = $('#orders-view');
+    ov.addEventListener('click', function (e) {
+      var el = e.target.closest('[data-or]'); if (!el) return;
+      var a = el.getAttribute('data-or');
+      if (a === 'back') return showList();
+      if (a === 'filter') return showOrders(el.getAttribute('data-f'));
+      if (a === 'new') return orderForm(null);
+      if (a === 'cancel-form') return showOrders();
+      var card = el.closest('.ord');
+      if (card) {
+        var o = findOrder(card.getAttribute('data-no'));
+        if (a === 'edit') return orderForm(clone(o));
+        if (a === 'next') {
+          var i = ORDER_STATUS.map(function (s) { return s[0]; }).indexOf(o.status);
+          setOrderStatus(o, ORDER_STATUS[i + 1][0]); saveCrm(); toast('№' + o.no + ': ' + statusName(o.status)); return showOrders();
+        }
+      }
+      if (a === 'item-add' || a === 'item-del') {
+        var f = readOrderForm(); f.no = S.ordEdit.o.no; f.log = S.ordEdit.o.log; f.created = S.ordEdit.o.created;
+        if (a === 'item-add') f.items.push({ code: '', title: '', qty: 1, price: 0 });
+        else { var k = Number(el.closest('.of-item').getAttribute('data-k')); f.items.splice(k, 1); }
+        var isNew = S.ordEdit.isNew; orderForm(f); S.ordEdit.isNew = isNew; return;
+      }
+      if (a === 'save') {
+        var d = readOrderForm();
+        if (!d.client) return toast('Укажите клиента');
+        if (!d.items.length) return toast('Добавьте хотя бы одну позицию');
+        if (S.ordEdit.isNew) { var n = addOrder(d); toast('Заказ №' + n.no + ' записан'); }
+        else {
+          var o2 = findOrder(S.ordEdit.o.no);
+          o2.client = d.client; o2.phone = d.phone; o2.note = d.note; o2.items = d.items.map(makeItem);
+          setOrderStatus(o2, d.status); o2.updated = today(); saveCrm(); toast('Сохранено');
+        }
+        return showOrders();
+      }
+      if (a === 'delete') {
+        if (!confirm('Удалить заказ №' + S.ordEdit.o.no + '?')) return;
+        var o3 = findOrder(S.ordEdit.o.no); S.crm.orders.splice(S.crm.orders.indexOf(o3), 1); saveCrm(); return showOrders();
+      }
+    });
+    ov.addEventListener('change', function (e) {
+      // выбрали товар из каталога — подставим цену
+      if (e.target.getAttribute('data-it') !== 'code') return;
+      var it = makeItem({ code: e.target.value }), card = e.target.closest('.of-item');
+      if (e.target.value) { $('[data-it="price"]', card).value = it.price || ''; $('[data-it="cost"]', card).value = it.cost || ''; }
+    });
     var cv = $('#chat-view');
     cv.addEventListener('click', function (e) {
       var el = e.target.closest('[data-ch]'); if (!el) return;
       var a = el.getAttribute('data-ch');
       if (a === 'back') return showList();
       if (a === 'old') return showAi();
-      if (a === 'new') { S.chat = null; return showChat(); }
+      if (a === 'new') { localStorage.removeItem('adm_chat'); S.chat = null; return showChat(); }
+      if (a === 'memory') return showMemory();
+      if (a === 'back-chat') return showChat();
+      if (a === 'mem-del') { S.crm.memory.splice(Number(el.getAttribute('data-k')), 1); saveCrm(); return showMemory(); }
+      if (a === 'mem-add') { var t = $('#mem-new').value.trim(); if (t) { S.crm.memory.push({ d: today(), t: t }); saveCrm(); } return showMemory(); }
       if (a === 'send') return sendChat();
       if (a === 'hint') { $('#chat-text').value = el.textContent; $('#chat-text').focus(); return; }
       if (a === 'unpend') { S.chat.pending.splice(Number(el.getAttribute('data-k')), 1); drawChat(); }
@@ -1510,15 +1835,15 @@
       var a = el.getAttribute('data-ai');
       if (a === 'back') return aiCfg().key ? showChat() : showList();
       if (a === 'run') return runAi();
-      if (a === 'reset-key') { delete S.data.ai; updateSavebar(); return showAi(); }
+      if (a === 'reset-key') { delete S.crm.ai; if (S.data.ai) { delete S.data.ai; updateSavebar(); } saveCrm(); return showAi(); }
       if (a === 'save-key') {
         var k = $('#ai-key').value.replace(/\s+/g, '');
         if (k.length < 20) return toast('Ключ слишком короткий — скопируйте его целиком', 4000);
         if (/^sk-/.test(k)) return toast('Это ключ не от Gemini (похож на OpenAI/OpenRouter). Нужен ключ из Google AI Studio', 6000);
         el.disabled = true; el.textContent = 'Проверяю ключ…';
         checkGeminiKey(k).then(function () {
-          S.data.ai = { key: k, model: AI_MODEL }; updateSavebar();
-          toast('Ключ работает и сохранён. Нажмите «Опубликовать», чтобы он был и на других устройствах', 5000);
+          S.crm.ai = { key: k, model: AI_MODEL }; saveCrm();
+          toast('Ключ работает и сохранён', 4000);
           showChat();
         }).catch(function (err) {
           toast(err.message, 8000); el.disabled = false; el.textContent = 'Сохранить ключ';

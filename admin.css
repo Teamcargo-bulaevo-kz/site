@@ -167,3 +167,26 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .has-savebar .chat-input { bottom: 64px; }
 .chat-row textarea { min-height: 44px; height: 44px; padding: 10px 12px; }
 .chat-row .btn { min-width: 52px; }
+
+.top-btns { margin-top: 10px; gap: 8px; }
+.top-btns .btn--ai { margin-top: 0; }
+.btn--orders { background: #102a22; color: #7fe0b1; border: 1px solid #1f5140; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+.chip--on { background: var(--accent); color: #06210f; border-color: var(--accent); font-weight: 700; }
+.ord { background: var(--surface); border-radius: 14px; padding: 12px; margin-top: 10px; border-left: 4px solid var(--line); }
+.ord--new { border-left-color: #f2b53a; }
+.ord--ordered { border-left-color: #5aa9ff; }
+.ord--arrived { border-left-color: #22c35e; }
+.ord--done { opacity: .75; }
+.ord--cancelled { opacity: .5; }
+.ord__head { display: flex; justify-content: space-between; gap: 8px; }
+.ord__st { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ord__phone { font-size: 13px; }
+.ord ul { margin: 6px 0; padding-left: 18px; font-size: 14px; }
+.ord__foot { font-size: 12px; }
+.of-item select, .of-item > input { margin-bottom: 8px; }
+.grid3s { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.grid3s .field { margin: 0; }
+.mem { cursor: default; }
+.mem__t { font-size: 14px; white-space: normal; }
+@media (max-width: 420px) { .top-btns { grid-template-columns: 1fr 1fr; } }
