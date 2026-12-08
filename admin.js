@@ -457,17 +457,63 @@
   var AI_MODEL = 'gemini-flash-latest';
   function aiCfg() { return (S.crm && S.crm.ai) || S.data.ai || {}; }
 
+  // Подключаемые ИИ. Gemini хранится как раньше (ai.key / ai.model), остальные — ai.groq / ai.openrouter / ai.xai
+  var PROVIDERS = {
+    gemini: { name: 'Gemini (Google)', link: 'https://aistudio.google.com/apikey',
+      note: 'Бесплатно. Видит скриншоты. Иногда бывает перегружен и думает долго.' },
+    groq: { name: 'Groq', base: 'https://api.groq.com/openai/v1/', link: 'https://console.groq.com/keys', def: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      prefer: ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile'],
+      note: 'Бесплатно и очень быстро (отвечает за 1–3 секунды). Вход через Google. Модель Llama 4 видит скриншоты.' },
+    openrouter: { name: 'OpenRouter', base: 'https://openrouter.ai/api/v1/', link: 'https://openrouter.ai/keys', def: 'meta-llama/llama-3.3-70b-instruct:free',
+      note: 'Десятки моделей, есть бесплатные (около 50 запросов в день). Админка сама выберет бесплатную.' },
+    xai: { name: 'Grok (xAI)', base: 'https://api.x.ai/v1/', link: 'https://console.x.ai', def: 'grok-4-fast-non-reasoning',
+      note: 'Grok от xAI. Платный: нужен баланс на console.x.ai, бесплатного тарифа обычно нет.' }
+  };
+  var PROV_ORDER = ['gemini', 'groq', 'openrouter', 'xai'];
+  function provKey(p) { var c = aiCfg(); return p === 'gemini' ? c.key : (c[p] && c[p].key); }
+  function provModel(p) { var c = aiCfg(); return p === 'gemini' ? (S.aiModel || c.model || AI_MODEL) : ((c[p] && c[p].model) || PROVIDERS[p].def); }
+  // настройки ИИ для изменения (переносим старые из admin-data.json в admin-crm.json)
+  function myAiCfg() {
+    if (!S.crm.ai) S.crm.ai = JSON.parse(JSON.stringify(S.data.ai || {}));
+    return S.crm.ai;
+  }
+  function hasAi() { return PROV_ORDER.some(provKey); }
+  function aiProviders() {
+    var c = aiCfg(), on = PROV_ORDER.filter(provKey);
+    var first = c.primary && provKey(c.primary) ? c.primary : on[0];
+    return first ? [first].concat(on.filter(function (p) { return p !== first; })) : [];
+  }
+  // какой это ключ — по виду
+  function guessProvider(k) {
+    if (/^AIza/.test(k)) return 'gemini';
+    if (/^gsk_/.test(k)) return 'groq';
+    if (/^sk-or-/.test(k)) return 'openrouter';
+    if (/^xai-/.test(k)) return 'xai';
+    return null;
+  }
+
   function showAi() {
     S.edit = null;
-    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#chat-view'].forEach(function (id) { $(id).hidden = true; });
+    ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#chat-view', '#orders-view'].forEach(function (id) { $(id).hidden = true; });
     var box = $('#ai-view'); box.hidden = false;
-    var has = !!aiCfg().key;
-    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ai="back" type="button">‹ Назад</button><h1>Помощник</h1></div>' +
-      (has ? '' : '<div class="card"><b>Подключение Gemini</b>' +
-        '<p class="muted">Вставьте ключ API Gemini из Google AI Studio (aistudio.google.com/apikey). Админка сразу проверит его у Google. ' +
-        'Он хранится зашифрованным вместе со ссылками Kaspi, расшифровать его можно только вашим логином и паролем.</p>' +
-        '<label class="field"><span>Ключ API</span><input id="ai-key" type="password" autocomplete="off" placeholder="ключ API"></label>' +
-        '<button class="btn btn--primary btn--block" data-ai="save-key" type="button">Сохранить ключ</button></div>') +
+    var has = hasAi(), first = aiProviders()[0];
+    var provs = PROV_ORDER.map(function (p) {
+      var P = PROVIDERS[p], k = provKey(p);
+      return '<div class="prov' + (k ? ' prov--on' : '') + '"><div class="prov__head"><b>' + P.name + '</b>' +
+          (k ? '<span class="prov__ok">✓ ' + esc(provModel(p)) + '</span>' : '<span class="muted">не подключён</span>') + '</div>' +
+        '<p class="muted">' + P.note + ' Ключ: <a href="' + P.link + '" target="_blank" rel="noopener">' + P.link.replace('https://', '') + '</a></p>' +
+        (k ? '<div class="prov__row"><label class="prov__main"><input type="radio" name="ai-primary" value="' + p + '"' + (first === p ? ' checked' : '') + '> основной</label>' +
+            '<button class="bar__link" data-ai="prov-del" data-p="' + p + '" type="button">Убрать ключ</button></div>'
+          : '<div class="link-row"><input id="key-' + p + '" type="password" autocomplete="off" placeholder="ключ ' + P.name + '">' +
+            '<button class="btn btn--small btn--primary" data-ai="prov-save" data-p="' + p + '" type="button">Проверить</button></div>') +
+      '</div>';
+    }).join('');
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ai="back" type="button">‹ Назад</button><h1>Настройки ИИ</h1></div>' +
+      '<div class="card"><b>Подключения</b>' +
+        '<p class="muted">Подключите один или несколько ИИ. Помощник отвечает основным, а если тот занят или думает дольше минуты — сам переключается на следующий. ' +
+        'Ключи хранятся зашифрованными, расшифровать их можно только вашим логином и паролем.</p>' + provs +
+        (has ? '<button class="btn btn--primary btn--block" data-ai="to-chat" type="button">Открыть чат</button>' : '') +
+      '</div>' +
       '<div class="card"><b>Новый товар по скриншотам</b>' +
         '<p class="muted">Скиньте скриншоты из Kaspi (цена, размеры, характеристики) и фото товара. Помощник заполнит карточку: название, описание, характеристики, размеры, цены с наценкой и выберет фото. Вы проверите и нажмёте «Добавить товар».</p>' +
         '<label class="img-add img-add--wide">+ Скриншоты и фото<input type="file" accept="image/*" multiple id="ai-files"></label>' +
@@ -475,8 +521,7 @@
         '<label class="field"><span>Подсказка (необязательно)</span><textarea id="ai-hint" placeholder="Например: только 150 см, цена Kaspi 4800, ссылка https://kaspi.kz/shop/p/…"></textarea></label>' +
         '<button class="btn btn--primary btn--block" data-ai="run" type="button"' + (has ? '' : ' disabled') + '>Разобрать</button>' +
         '<p class="muted" id="ai-status"></p>' +
-      '</div>' +
-      (has ? '<button class="bar__link" data-ai="reset-key" type="button">Сменить ключ Gemini</button>' : '');
+      '</div>';
     S.aiFiles = [];
     window.scrollTo(0, 0);
   }
@@ -500,7 +545,6 @@
       fr.readAsDataURL(file);
     });
   }
-
   function aiPrompt(hint) {
     return 'Ты помощник интернет-магазина предзаказов в Казахстане. Товары закупаются на Kaspi.kz и продаются с наценкой.\n' +
       'На изображениях — скриншоты карточки товара из приложения Kaspi и/или фото товара. Изображения пронумерованы с 0 в порядке передачи.\n' +
@@ -519,79 +563,268 @@
       (hint ? '\nПодсказка владельца (важнее скриншотов): ' + hint : '');
   }
 
-  // Запросы в Gemini: на Cloudflare — через свой сервер (/api/gemini/), на GitHub Pages — напрямую
+  // Запросы к ИИ. На Cloudflare — через свой сервер (/api/gemini/, /api/ai/…): он держит связь,
+  // пока модель думает (без ошибки 524). На GitHub Pages — напрямую.
   var VIA_PROXY = !/github\.io$/.test(location.hostname) && location.protocol === 'https:';
-  function gfetch(path, opts) {
-    var direct = 'https://generativelanguage.googleapis.com/' + path;
-    var go = function (url) { return fetch(url, opts); };
-    var fail = function (e) { throw new Error('Нет связи с Google (' + (e && e.message || 'сеть') + '). Проверьте интернет и попробуйте ещё раз'); };
-    if (!VIA_PROXY) return go(direct).catch(fail);
-    return go('/api/gemini/' + path).then(function (r) {
-      // старая версия сайта без пересылки — пробуем напрямую
-      return r.status === 404 && !/json/.test(r.headers.get('content-type') || '') ? go(direct) : r;
-    }).catch(function () { return go(direct); }).catch(fail);
-  }
+  var GEMINI_BASE = 'https://generativelanguage.googleapis.com/';
+  function aiErr(msg, kind) { var e = new Error(msg); e.kind = kind; return e; }
+  function parseJson(t) { try { return JSON.parse(t); } catch (e) { return null; } }
 
-  // Проверяем ключ у Google: список моделей доступен с любым рабочим ключом
-  function checkGeminiKey(k) {
-    return gfetch('v1beta/models?pageSize=1&key=' + encodeURIComponent(k))
-      .then(function (r) {
-        if (r.ok) return;
-        return r.json().catch(function () { return {}; }).then(function (d) {
-          var m = (d.error && d.error.message) || ('ошибка ' + r.status);
-          throw new Error('Google не принял ключ: ' + m);
+  // → Promise<{status, ok, data}>; при обрыве сети/тайм-ауте — ошибка с kind 'net' / 'timeout'
+  function aiHttp(prov, path, o) {
+    o = o || {};
+    var name = PROVIDERS[prov].name, headers = { 'Content-Type': 'application/json' };
+    if (prov === 'gemini') headers['x-goog-api-key'] = o.key;
+    else {
+      headers.Authorization = 'Bearer ' + o.key;
+      if (prov === 'openrouter') { headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Zakazy admin'; }
+    }
+    var direct = (prov === 'gemini' ? GEMINI_BASE : PROVIDERS[prov].base) + path;
+    var proxy = (prov === 'gemini' ? '/api/gemini/' : '/api/ai/' + prov + '/') + path;
+    var ctl = window.AbortController ? new AbortController() : null, timedOut = false;
+    var timer = ctl && setTimeout(function () { timedOut = true; ctl.abort(); }, o.timeout || 90000);
+    function go(url, keep) {
+      var h = {}; Object.keys(headers).forEach(function (k) { h[k] = headers[k]; });
+      if (keep) h['x-keepalive'] = '1';
+      return fetch(url, { method: o.method || 'GET', headers: h, body: o.body ? JSON.stringify(o.body) : undefined, signal: ctl ? ctl.signal : undefined })
+        .then(function (r) {
+          return r.text().then(function (t) {
+            var d = parseJson(t.trim());
+            if (r.headers.get('x-keepalive') && d && d.__status) {
+              var inner = parseJson(d.__body);
+              return { status: d.__status, ok: d.__status >= 200 && d.__status < 300, data: inner || { error: { message: 'ошибка ' + d.__status } } };
+            }
+            return { status: r.status, ok: r.ok, data: d || { error: { message: 'ошибка ' + r.status } }, html: !d };
+          });
         });
+    }
+    var p = !VIA_PROXY ? go(direct) : go(proxy, true).then(function (res) {
+      // старая версия сайта без пересылки — пробуем напрямую
+      return res.status === 404 && res.html ? go(direct) : res;
+    }, function (e) { if (timedOut) throw e; return go(direct); });
+    return p.then(function (res) { clearTimeout(timer); return res; }, function (e) {
+      clearTimeout(timer);
+      if (timedOut) throw aiErr(name + ' думает слишком долго', 'timeout');
+      throw aiErr('Нет связи с ' + name + ' (' + (e && e.message || 'сеть') + ')', 'net');
+    });
+  }
+  function errText(res) { var d = res.data || {}; return (d.error && (d.error.message || d.error)) || d.message || ('ошибка ' + res.status); }
+
+  // Проверка ключа и выбор модели → Promise<модель>
+  function checkProvider(prov, k) {
+    var P = PROVIDERS[prov];
+    if (prov === 'gemini') {
+      return aiHttp('gemini', 'v1beta/models?pageSize=1', { key: k, timeout: 20000 }).then(function (res) {
+        if (!res.ok) throw new Error('Google не принял ключ: ' + errText(res));
+        return AI_MODEL;
       });
+    }
+    return aiHttp(prov, 'models', { key: k, timeout: 20000 }).then(function (res) {
+      if (!res.ok) throw new Error(P.name + ' не принял ключ: ' + errText(res));
+      var list = (res.data && res.data.data) || [];
+      var ids = list.map(function (m) { return m.id; });
+      if (prov === 'groq') {
+        return P.prefer.filter(function (m) { return ids.indexOf(m) !== -1; })[0] ||
+          ids.filter(function (m) { return /llama-4|gpt-oss|llama-3\.3/.test(m); })[0] || P.def;
+      }
+      if (prov === 'openrouter') {
+        var free = list.filter(function (m) {
+          var pr = m.pricing || {}, sp = m.supported_parameters || [];
+          return Number(pr.prompt) === 0 && Number(pr.completion) === 0 && sp.indexOf('tools') !== -1 && !/^openrouter\//.test(m.id);
+        });
+        free.sort(function (a, b) {
+          var img = function (m) { return ((m.architecture || {}).input_modalities || []).indexOf('image') !== -1 ? 1 : 0; };
+          return (img(b) - img(a)) || ((b.context_length || 0) - (a.context_length || 0));
+        });
+        return free.length ? free[0].id : P.def;
+      }
+      if (prov === 'xai') {
+        return ids.filter(function (m) { return /grok-4.*fast.*non-reasoning/.test(m); })[0] ||
+          ids.filter(function (m) { return /grok-4.*fast/.test(m); })[0] || ids.filter(function (m) { return /grok/.test(m) && !/image|vision/.test(m); })[0] || P.def;
+      }
+      return P.def;
+    });
   }
 
   var AI_FALLBACK = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  var noThink = {};
 
-  // Запрос в Gemini с повторами: модель перегружена (503) — ждём и пробуем снова,
-  // потом берём другую модель. sticky — не менять модель (идёт цепочка с инструментами).
-  function geminiRequest(body, opts) {
+  // меньше «размышлений» — ответ в разы быстрее
+  function thinkCfg(model) {
+    if (noThink[model] || /2\.0/.test(model)) return null;
+    if (/2\.5/.test(model)) return /lite/.test(model) ? null : { thinkingBudget: 512 };
+    return { thinkingLevel: 'low' };
+  }
+
+  // История хранится в формате Gemini. Служебные поля (_id, _from) Google не принимает — убираем.
+  function geminiContents(history, model) {
+    return history.map(function (c) {
+      var signed = false;
+      return { role: c.role, parts: (c.parts || []).map(function (p) {
+        var q = {}; Object.keys(p).forEach(function (k) { if (k.charAt(0) !== '_') q[k] = p[k]; });
+        // ответ другого ИИ: Gemini 3 требует подпись у вызова инструмента — ставим разрешённую заглушку
+        if (q.functionCall && c._from && !q.thoughtSignature && !signed && !/2\.0/.test(model)) q.thoughtSignature = 'skip_thought_signature_validator';
+        if (q.functionCall) signed = true;
+        return q;
+      }) };
+    });
+  }
+
+  // Запрос в Gemini: модель перегружена (503) — ждём и пробуем снова, потом берём другую модель.
+  function geminiRequest(makeBody, opts) {
     opts = opts || {};
-    var cfg = aiCfg(), first = opts.model || S.aiModel || cfg.model || AI_MODEL;
-    var models = opts.sticky ? [first] : [first].concat(AI_FALLBACK.filter(function (m) { return m !== first; }));
+    var first = provModel('gemini');
+    var models = [first].concat(AI_FALLBACK.filter(function (m) { return m !== first; })).slice(0, opts.maxModels || 5);
     var lastErr = null;
     function attempt(mi, tryN) {
       if (mi >= models.length) throw lastErr || new Error('Gemini не отвечает, попробуйте позже');
-      var model = models[mi];
-      return gfetch('v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(cfg.key), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-      }).then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (d) {
-          if (r.ok) { S.aiModel = model; return d; }
-          var m = (d.error && d.error.message) || ('ошибка ' + r.status);
-          if (r.status === 400 && /API key/i.test(m)) throw new Error('Gemini: ключ не подходит. Нажмите «Сменить ключ Gemini».');
-          var busy = r.status === 503 || r.status === 500 || /overloaded|high demand|unavailable/i.test(m);
-          lastErr = new Error('Gemini: ' + (r.status === 429 ? 'исчерпан лимит запросов, попробуйте через минуту' : busy ? 'сервис Google сейчас перегружен, попробуйте через пару минут' : m));
-          if (busy && tryN < (opts.sticky ? 3 : 1)) {
+      var model = models[mi], body = makeBody(model), th = thinkCfg(model);
+      body.generationConfig = body.generationConfig || {};
+      if (th) body.generationConfig.thinkingConfig = th;
+      return aiHttp('gemini', 'v1beta/models/' + encodeURIComponent(model) + ':generateContent', { method: 'POST', key: provKey('gemini'), body: body, timeout: opts.timeout })
+        .then(function (res) {
+          var d = res.data || {};
+          if (res.ok) { S.aiModel = model; return d; }
+          var m = errText(res);
+          if (res.status === 400 && th && /thinking/i.test(m)) { noThink[model] = true; return attempt(mi, tryN); }
+          if (res.status === 400 && /API key/i.test(m)) throw new Error('Gemini: ключ не подходит — замените его в настройках ИИ');
+          var busy = res.status === 503 || res.status === 500 || res.status === 504 || res.status === 524 || /overloaded|high demand|unavailable/i.test(m);
+          lastErr = new Error('Gemini: ' + (res.status === 429 ? 'исчерпан лимит запросов' : busy ? 'сервис Google перегружен' : m));
+          if (busy && tryN < 1) {
             if (opts.onStatus) opts.onStatus('Gemini занят, пробую ещё раз…');
-            return wait(2000 * (tryN + 1)).then(function () { return attempt(mi, tryN + 1); });
+            return wait(2000).then(function () { return attempt(mi, tryN + 1); });
           }
-          if (busy || r.status === 404 || r.status === 429) {
+          if (busy || res.status === 404 || res.status === 429) {
             if (mi + 1 < models.length && opts.onStatus) opts.onStatus('Пробую другую модель Gemini…');
             return attempt(mi + 1, 0);
           }
           throw lastErr;
+        }, function (e) {
+          lastErr = e;
+          if (e.kind === 'timeout' && mi + 1 < models.length) {
+            if (opts.onStatus) opts.onStatus('Gemini думает слишком долго, пробую быструю модель…');
+            return attempt(mi + 1, 0);
+          }
+          throw e;
         });
-      });
     }
     return attempt(0, 0);
   }
 
-  function callGemini(parts) {
-    return geminiRequest({ contents: [{ role: 'user', parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }, {
-      onStatus: function (t) { var st = $('#ai-status'); if (st) st.textContent = t; }
-    }).then(function (d) {
-      var c = d.candidates && d.candidates[0], t = c && c.content && c.content.parts && c.content.parts.map(function (p) { return p.text || ''; }).join('');
-      if (!t) throw new Error('Gemini ничего не ответил, попробуйте ещё раз');
-      t = t.replace(/^```(?:json)?\s*|\s*```$/g, '');
-      try { return JSON.parse(t); } catch (e) { throw new Error('Gemini ответил не по формату, попробуйте ещё раз'); }
+  function geminiTurn(req) {
+    return geminiRequest(function (model) {
+      var b = { contents: geminiContents(req.history, model), generationConfig: { temperature: req.json ? 0.2 : 0.3 } };
+      if (req.system) b.systemInstruction = { parts: [{ text: req.system }] };
+      if (req.tools) b.tools = [{ functionDeclarations: req.tools }];
+      if (req.json) b.generationConfig.responseMimeType = 'application/json';
+      return b;
+    }, { onStatus: req.onStatus, timeout: req.timeout, maxModels: aiProviders().length > 1 ? 2 : 5 }).then(function (d) {
+      var c = d.candidates && d.candidates[0];
+      if (!c || !c.content || !c.content.parts) throw new Error('Gemini не ответил' + (c && c.finishReason ? ' (' + c.finishReason + ')' : ''));
+      return { role: 'model', parts: c.content.parts };
     });
   }
 
+  /* --- Groq, OpenRouter, Grok: формат OpenAI --- */
+  function oaiSchema(s) {
+    var o = {};
+    Object.keys(s).forEach(function (k) {
+      var v = s[k];
+      if (k === 'type') o.type = String(v).toLowerCase();
+      else if (k === 'properties') { o.properties = {}; Object.keys(v).forEach(function (n) { o.properties[n] = oaiSchema(v[n]); }); }
+      else if (k === 'items') o.items = oaiSchema(v);
+      else o[k] = v;
+    });
+    return o;
+  }
+  function oaiTools(tools) {
+    return tools.map(function (t) {
+      return { type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters ? oaiSchema(t.parameters) : { type: 'object', properties: {} } } };
+    });
+  }
+  function toOpenAI(history, system) {
+    var msgs = system ? [{ role: 'system', content: system }] : [], ids = [];
+    history.forEach(function (c, ci) {
+      var parts = c.parts || [];
+      if (c.role === 'model') {
+        var text = parts.filter(function (p) { return p.text && !p.thought; }).map(function (p) { return p.text; }).join('');
+        var calls = parts.filter(function (p) { return p.functionCall; });
+        ids = calls.map(function (p, i) { return p._id || ('call_' + ci + '_' + i); });
+        var m = { role: 'assistant', content: text || (calls.length ? null : '…') };
+        if (calls.length) m.tool_calls = calls.map(function (p, i) { return { id: ids[i], type: 'function', function: { name: p.functionCall.name, arguments: JSON.stringify(p.functionCall.args || {}) } }; });
+        msgs.push(m);
+        return;
+      }
+      var k = 0, content = [];
+      parts.forEach(function (p) {
+        if (p.functionResponse) msgs.push({ role: 'tool', tool_call_id: p._id || ids[k++] || ('call_x' + k), content: JSON.stringify(p.functionResponse.response || {}) });
+        else if (p.inline_data) content.push({ type: 'image_url', image_url: { url: 'data:' + (p.inline_data.mime_type || 'image/jpeg') + ';base64,' + p.inline_data.data } });
+        else if (p.text) content.push({ type: 'text', text: p.text });
+      });
+      if (content.length) {
+        var onlyText = content.every(function (x) { return x.type === 'text'; });
+        msgs.push({ role: 'user', content: onlyText ? content.map(function (x) { return x.text; }).join('\n') : content });
+      }
+    });
+    return msgs;
+  }
+  function fromOpenAI(msg) {
+    var parts = [];
+    if (msg.content) parts.push({ text: String(msg.content) });
+    (msg.tool_calls || []).forEach(function (tc) {
+      var args = parseJson((tc.function && tc.function.arguments) || '{}') || {};
+      parts.push({ functionCall: { name: tc.function.name, args: args }, _id: tc.id });
+    });
+    if (!parts.length) parts.push({ text: 'Готово.' });
+    return { role: 'model', parts: parts, _from: 'oai' };
+  }
+  function oaiTurn(prov, req) {
+    var name = PROVIDERS[prov].name, model = provModel(prov);
+    var body = { model: model, messages: toOpenAI(req.history, req.system), temperature: req.json ? 0.2 : 0.3, max_tokens: 4096 };
+    if (req.tools) { body.tools = oaiTools(req.tools); body.tool_choice = 'auto'; }
+    function attempt(n) {
+      return aiHttp(prov, 'chat/completions', { method: 'POST', key: provKey(prov), body: body, timeout: req.timeout }).then(function (res) {
+        var d = res.data || {};
+        if (res.ok && d.choices && d.choices[0] && d.choices[0].message) return fromOpenAI(d.choices[0].message);
+        var m = res.ok ? 'пустой ответ' : errText(res);
+        // модель криво вызвала инструмент или сервер занят — пробуем ещё раз
+        if (n < 1 && (res.status >= 500 || /tool_use_failed|failed to call a function/i.test(m))) return attempt(n + 1);
+        throw new Error(name + ': ' + (res.status === 401 ? 'ключ не подходит' : res.status === 429 ? 'исчерпан лимит запросов' : res.status === 402 ? 'нужно пополнить баланс' : m));
+      });
+    }
+    return attempt(0);
+  }
+
+  // Один ответ ИИ (формат Gemini). Основной не отвечает — берём следующий подключённый.
+  function aiTurn(req) {
+    // кто не ответил за последние 3 минуты — в конец очереди, чтобы не ждать его снова
+    var now = Date.now(), bad = S.aiBad || (S.aiBad = {});
+    var all = aiProviders(), list = all.filter(function (p) { return !(now - (bad[p] || 0) < 180000); })
+      .concat(all.filter(function (p) { return now - (bad[p] || 0) < 180000; })), errs = [];
+    function next(i) {
+      if (!list.length) return Promise.reject(new Error('ИИ не подключён. Добавьте ключ в «Настройках ИИ»'));
+      if (i >= list.length) return Promise.reject(new Error(errs.join('; ')));
+      var p = list[i];
+      if (i > 0 && req.onStatus) req.onStatus('Переключаюсь на ' + PROVIDERS[p].name + '…');
+      var run = p === 'gemini' ? geminiTurn(req) : oaiTurn(p, req);
+      return run.then(function (c) { S.aiProv = p; delete bad[p]; return c; }, function (e) { errs.push(e.message); bad[p] = Date.now(); return next(i + 1); });
+    }
+    return next(0);
+  }
+
+  function callGemini(parts) {
+    return aiTurn({ history: [{ role: 'user', parts: parts }], json: true, timeout: 90000,
+      onStatus: function (t) { var st = $('#ai-status'); if (st) st.textContent = t; }
+    }).then(function (c) {
+      var t = c.parts.map(function (p) { return (!p.thought && p.text) || ''; }).join('');
+      if (!t) throw new Error('ИИ ничего не ответил, попробуйте ещё раз');
+      t = t.replace(/^```(?:json)?\s*|\s*```$/g, '');
+      var r = parseJson(t) || parseJson((t.match(/\{[\s\S]*\}/) || [''])[0]);
+      if (!r) throw new Error('ИИ ответил не по формату, попробуйте ещё раз');
+      return r;
+    });
+  }
   function runAi() {
     var st = $('#ai-status'), btn = $('[data-ai="run"]');
     if (!S.aiFiles.length) return toast('Добавьте скриншоты');
@@ -870,6 +1103,16 @@
     if (p.variants.some(function (v) { return !(v.price > 0); })) throw new Error('Не у всех вариантов есть цена: укажите kaspiPrice или price');
   }
 
+  var SPECS_SCHEMA = { type: 'ARRAY', description: 'характеристики: список {name, value}, например {name:"Высота", value:"150 см"}',
+    items: { type: 'OBJECT', properties: { name: { type: 'STRING' }, value: { type: 'STRING' } }, required: ['name', 'value'] } };
+  // характеристики от ИИ: список {name, value} или объект «название»: «значение»
+  function normSpecs(x) {
+    var o = {};
+    if (Array.isArray(x)) x.forEach(function (it) { if (it && it.name && it.value != null && it.value !== '') o[String(it.name)] = String(it.value); });
+    else if (x && typeof x === 'object') Object.keys(x).forEach(function (k) { if (x[k] != null && x[k] !== '') o[k] = String(x[k]); });
+    return o;
+  }
+
   var AGENT_TOOLS = [
     { name: 'list_products', description: 'Список товаров (кратко). query — поиск по названию или коду, необязательно.',
       parameters: { type: 'OBJECT', properties: { query: { type: 'STRING' } } } },
@@ -877,13 +1120,13 @@
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
     { name: 'update_product', description: 'Изменить поля товара. Передавай только то, что меняешь. specs заменяет характеристики целиком.',
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, title: { type: 'STRING' }, description: { type: 'STRING' }, section: { type: 'STRING' },
-        inStock: { type: 'BOOLEAN' }, specs: { type: 'OBJECT', description: 'объект «Характеристика»: «значение»' }, kaspiUrl: { type: 'STRING' }, note: { type: 'STRING', description: 'заметка для владельца' } }, required: ['id'] } },
+        inStock: { type: 'BOOLEAN' }, specs: SPECS_SCHEMA, kaspiUrl: { type: 'STRING' }, note: { type: 'STRING', description: 'заметка для владельца' } }, required: ['id'] } },
     { name: 'set_variants', description: 'Заменить размеры/варианты товара целиком. Цена клиенту считается из kaspiPrice с наценкой, если price не указан.',
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' } }, required: ['label'] } } }, required: ['id', 'variants'] } },
     { name: 'set_prices', description: 'Обновить цены по кодам вариантов. kaspiPrice — новая цена Kaspi (цена клиенту пересчитается с наценкой), или price — цена клиенту напрямую. same:true — цена Kaspi не изменилась, просто отметить проверку.',
       parameters: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, same: { type: 'BOOLEAN' } }, required: ['code'] } } }, required: ['items'] } },
     { name: 'add_product', description: 'Добавить новый товар. Фото берётся из изображений чата: photo.image — номер, photo.box_2d — рамка вокруг товара [ymin,xmin,ymax,xmax] 0–1000.',
-      parameters: { type: 'OBJECT', properties: { title: { type: 'STRING' }, section: { type: 'STRING' }, description: { type: 'STRING' }, specs: { type: 'OBJECT' },
+      parameters: { type: 'OBJECT', properties: { title: { type: 'STRING' }, section: { type: 'STRING' }, description: { type: 'STRING' }, specs: SPECS_SCHEMA,
         variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' } }, required: ['label'] } },
         kaspiUrl: { type: 'STRING' }, note: { type: 'STRING' },
         photo: { type: 'OBJECT', properties: { image: { type: 'INTEGER' }, box_2d: { type: 'ARRAY', items: { type: 'NUMBER' } } } } }, required: ['title', 'section', 'variants'] } },
@@ -891,8 +1134,7 @@
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, image: { type: 'INTEGER' }, box_2d: { type: 'ARRAY', items: { type: 'NUMBER' } }, main: { type: 'BOOLEAN' }, replace: { type: 'BOOLEAN' } }, required: ['id', 'image'] } },
     { name: 'delete_product', description: 'Удалить товар. Только если владелец явно попросил удалить.',
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' } }, required: ['id'] } },
-    { name: 'get_tasks', description: 'Задачи по товарам: устаревшие цены, нет ссылки/цены Kaspi, нет фото, нет в наличии, ревизия.',
-      parameters: { type: 'OBJECT', properties: {} } },
+    { name: 'get_tasks', description: 'Задачи по товарам: устаревшие цены, нет ссылки/цены Kaspi, нет фото, нет в наличии, ревизия.' },
     { name: 'mark_reviewed', description: 'Отметить ревизию карточек (проверены сегодня).',
       parameters: { type: 'OBJECT', properties: { ids: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['ids'] } },
     { name: 'list_orders', description: 'Заказы клиентов. status: new (новый), ordered (заказан на Kaspi), arrived (пришёл), done (отдан), cancelled, active (все незавершённые), all. По умолчанию active.',
@@ -910,8 +1152,7 @@
       parameters: { type: 'OBJECT', properties: { text: { type: 'STRING' } }, required: ['text'] } },
     { name: 'forget', description: 'Удалить запись из памяти по номеру (номера видны в списке памяти).',
       parameters: { type: 'OBJECT', properties: { n: { type: 'NUMBER' } }, required: ['n'] } },
-    { name: 'get_site', description: 'Настройки сайта: категории, баннеры, текст «О продавце», наценка.',
-      parameters: { type: 'OBJECT', properties: {} } },
+    { name: 'get_site', description: 'Настройки сайта: категории, баннеры, текст «О продавце», наценка.' },
     { name: 'update_site', description: 'Изменить настройки сайта: banners (список {title,text,emoji,link}), about, markupPercent, add_section {name,prefix 2–3 латинские буквы,icon}.',
       parameters: { type: 'OBJECT', properties: { banners: { type: 'ARRAY', items: { type: 'OBJECT', properties: { title: { type: 'STRING' }, text: { type: 'STRING' }, emoji: { type: 'STRING' }, link: { type: 'STRING' } } } },
         about: { type: 'STRING' }, markupPercent: { type: 'NUMBER' },
@@ -936,7 +1177,7 @@
       if (a.description != null) { if (String(a.description).trim()) p.description = String(a.description).trim(); else delete p.description; ch.push('описание'); }
       if (a.section != null) { p.section = String(a.section).trim(); ch.push('категория'); }
       if (a.inStock != null) { p.inStock = !!a.inStock; ch.push(p.inStock ? 'в наличии' : 'нет в наличии'); }
-      if (a.specs && typeof a.specs === 'object') { p.specs = {}; Object.keys(a.specs).forEach(function (k) { if (a.specs[k] !== '' && a.specs[k] != null) p.specs[k] = String(a.specs[k]); }); if (!Object.keys(p.specs).length) delete p.specs; ch.push('характеристики'); }
+      if (a.specs && typeof a.specs === 'object') { p.specs = normSpecs(a.specs); if (!Object.keys(p.specs).length) delete p.specs; ch.push('характеристики'); }
       if (a.kaspiUrl != null) { if (a.kaspiUrl) S.data.links[p.id] = String(a.kaspiUrl).trim(); else delete S.data.links[p.id]; ch.push('ссылка Kaspi'); }
       if (a.note != null) { var m = S.data.meta[p.id] || (S.data.meta[p.id] = { added: today() }); if (a.note) m.note = String(a.note); else delete m.note; ch.push('заметка'); }
       S.products[i] = orderKeys(p);
@@ -966,7 +1207,7 @@
       var sec = String(a.section || '').trim();
       if (!sectionCfg(sec) && sections().indexOf(sec) === -1) throw new Error('Нет категории «' + sec + '». Сначала создай её через update_site.add_section или выбери из: ' + sections().join(', '));
       var p = { id: nextId(sec), section: sec, title: String(a.title).trim(), description: String(a.description || '').trim(), images: [], inStock: true, priceDate: today(), specs: {}, variants: [] };
-      if (a.specs && typeof a.specs === 'object') Object.keys(a.specs).forEach(function (k) { if (a.specs[k] != null && a.specs[k] !== '') p.specs[k] = String(a.specs[k]); });
+      if (a.specs && typeof a.specs === 'object') p.specs = normSpecs(a.specs);
       applyVariants(p, a.variants || []);
       if (a.photo && a.photo.image != null) addChatPhoto(p, a.photo.image, a.photo.box_2d);
       if (!p.images.length) throw new Error('Нужно фото: укажи photo.image из изображений чата');
@@ -1098,11 +1339,12 @@
     S.edit = null;
     ['#list-view', '#edit-view', '#prices-view', '#tasks-view', '#ai-view', '#orders-view'].forEach(function (id) { $(id).hidden = true; });
     var box = $('#chat-view'); box.hidden = false;
-    if (!aiCfg().key) { showAi(); return; }
+    if (!hasAi()) { showAi(); return; }
     if (!S.chat) S.chat = loadChat();
     box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ch="back" type="button">‹ Назад</button><h1>Помощник</h1>' +
       '<button class="btn btn--ghost btn--small" data-ch="memory" type="button">🧠 ' + S.crm.memory.length + '</button>' +
-      '<button class="btn btn--ghost btn--small" data-ch="new" type="button">Новый чат</button></div>' +
+      '<button class="btn btn--ghost btn--small" data-ch="new" type="button">Новый чат</button>' +
+      '<button class="btn btn--ghost btn--small" data-ch="settings" type="button" title="Настройки ИИ">⚙</button></div>' +
       '<div class="chat" id="chat-log"></div>' +
       '<div class="chat-input"><div class="imgs" id="chat-pending"></div>' +
         '<div class="chat-row"><label class="chat-attach" title="Скриншоты и фото">📎<input type="file" accept="image/*" multiple id="chat-files"></label>' +
@@ -1121,7 +1363,9 @@
   }
   function storeChat() {
     var h = S.chat.history.map(function (c) {
-      return { role: c.role, parts: (c.parts || []).map(function (p) { return p.inline_data ? { text: '[изображение — в этом разговоре уже недоступно]' } : p; }) };
+      var o = { role: c.role, parts: (c.parts || []).map(function (p) { return p.inline_data ? { text: '[изображение — в этом разговоре уже недоступно]' } : p; }) };
+      if (c._from) o._from = c._from;
+      return o;
     });
     // оставляем последние ~40 сообщений, начиная с реплики владельца
     if (h.length > 40) {
@@ -1130,7 +1374,7 @@
       h = h.slice(k);
     }
     var v = S.chat.view.filter(function (m) { return !m.tmp; }).slice(-80).map(function (m) { return { kind: m.kind, text: m.text }; });
-    try { localStorage.setItem('adm_chat', JSON.stringify({ history: h, view: v, model: S.chat.model })); }
+    try { localStorage.setItem('adm_chat', JSON.stringify({ history: h, view: v })); }
     catch (e) { try { localStorage.setItem('adm_chat', JSON.stringify({ history: h.slice(-10), view: v.slice(-20) })); } catch (e2) { /* нет места */ } }
   }
 
@@ -1193,7 +1437,7 @@
           res = { error: e.message };
           S.chat.view.push({ kind: 'act', text: '✗ ' + fc.name + ': ' + e.message });
         }
-        return { functionResponse: { name: fc.name, response: res } };
+        return { functionResponse: { name: fc.name, response: res }, _id: c._id };
       });
       S.chat.history.push({ role: 'user', parts: responses });
       updateSavebar(); drawChat();
@@ -1202,22 +1446,9 @@
   }
 
   function geminiChat() {
-    // в середине цепочки с инструментами модель не меняем
-    var midChain = S.chat.history.some(function (c) { return c.role === 'model'; }) && S.chat.model;
-    return geminiRequest({
-      systemInstruction: { parts: [{ text: agentSystem() }] },
-      contents: S.chat.history,
-      tools: [{ functionDeclarations: AGENT_TOOLS }],
-      generationConfig: { temperature: 0.3 }
-    }, {
-      model: midChain ? S.chat.model : null, sticky: !!midChain,
+    return aiTurn({
+      system: agentSystem(), history: S.chat.history, tools: AGENT_TOOLS, timeout: 60000,
       onStatus: function (t) { var m = S.chat.view.filter(function (x) { return x.tmp; })[0]; if (m) { m.text = t; drawChat(); } }
-    }).then(function (d) {
-      S.chat.model = S.aiModel;
-      var c = d.candidates && d.candidates[0];
-      if (!c || !c.content) throw new Error('Gemini не ответил' + (c && c.finishReason ? ' (' + c.finishReason + ')' : '') + ', попробуйте переформулировать');
-      c.content.role = 'model';
-      return c.content;
     });
   }
 
@@ -1812,6 +2043,7 @@
       if (a === 'old') return showAi();
       if (a === 'new') { localStorage.removeItem('adm_chat'); S.chat = null; return showChat(); }
       if (a === 'memory') return showMemory();
+      if (a === 'settings') return showAi();
       if (a === 'back-chat') return showChat();
       if (a === 'mem-del') { S.crm.memory.splice(Number(el.getAttribute('data-k')), 1); saveCrm(); return showMemory(); }
       if (a === 'mem-add') { var t = $('#mem-new').value.trim(); if (t) { S.crm.memory.push({ d: today(), t: t }); saveCrm(); } return showMemory(); }
@@ -1833,25 +2065,40 @@
     av.addEventListener('click', function (e) {
       var el = e.target.closest('[data-ai]'); if (!el) return;
       var a = el.getAttribute('data-ai');
-      if (a === 'back') return aiCfg().key ? showChat() : showList();
+      if (a === 'back') return hasAi() ? showChat() : showList();
+      if (a === 'to-chat') return showChat();
       if (a === 'run') return runAi();
-      if (a === 'reset-key') { delete S.crm.ai; if (S.data.ai) { delete S.data.ai; updateSavebar(); } saveCrm(); return showAi(); }
-      if (a === 'save-key') {
-        var k = $('#ai-key').value.replace(/\s+/g, '');
+      var prov = el.getAttribute('data-p');
+      if (a === 'prov-del') {
+        var c0 = myAiCfg();
+        if (prov === 'gemini') { delete c0.key; delete c0.model; } else delete c0[prov];
+        if (c0.primary === prov) delete c0.primary;
+        if (S.data.ai) { delete S.data.ai; updateSavebar(); }
+        saveCrm(); toast('Ключ ' + PROVIDERS[prov].name + ' убран'); return showAi();
+      }
+      if (a === 'prov-save') {
+        var k = $('#key-' + prov).value.replace(/\s+/g, '');
         if (k.length < 20) return toast('Ключ слишком короткий — скопируйте его целиком', 4000);
-        if (/^sk-/.test(k)) return toast('Это ключ не от Gemini (похож на OpenAI/OpenRouter). Нужен ключ из Google AI Studio', 6000);
-        el.disabled = true; el.textContent = 'Проверяю ключ…';
-        checkGeminiKey(k).then(function () {
-          S.crm.ai = { key: k, model: AI_MODEL }; saveCrm();
-          toast('Ключ работает и сохранён', 4000);
-          showChat();
+        // вставили ключ не в то поле — сами понимаем, чей он
+        var g = guessProvider(k);
+        if (g && g !== prov) { toast('Это ключ ' + PROVIDERS[g].name + ' — сохраняю туда', 4000); prov = g; }
+        el.disabled = true; el.textContent = 'Проверяю…';
+        checkProvider(prov, k).then(function (model) {
+          var c = myAiCfg();
+          if (prov === 'gemini') { c.key = k; c.model = model; } else c[prov] = { key: k, model: model };
+          if (!c.primary || !provKey(c.primary)) c.primary = prov;
+          saveCrm();
+          toast(PROVIDERS[prov].name + ': ключ работает, модель ' + model, 5000);
+          showAi();
         }).catch(function (err) {
-          toast(err.message, 8000); el.disabled = false; el.textContent = 'Сохранить ключ';
+          toast(err.message, 8000); el.disabled = false; el.textContent = 'Проверить';
         });
+        return;
       }
       if (a === 'ai-del') { S.aiFiles.splice(Number(el.getAttribute('data-k')), 1); drawAiThumbs(); }
     });
     av.addEventListener('change', function (e) {
+      if (e.target.name === 'ai-primary') { myAiCfg().primary = e.target.value; saveCrm(); return toast('Основной: ' + PROVIDERS[e.target.value].name); }
       if (e.target.id !== 'ai-files' || !e.target.files.length) return;
       var files = Array.prototype.slice.call(e.target.files, 0, 8 - S.aiFiles.length);
       Promise.all(files.map(loadForAi)).then(function (r) { S.aiFiles = S.aiFiles.concat(r); drawAiThumbs(); e.target.value = ''; })
