@@ -75,7 +75,10 @@
       <button class="btn btn--ai" id="ai-btn" type="button">🤖 Помощник</button>
       <button class="btn btn--orders" id="orders-btn" type="button">📋 Заказы</button>
     </div>
-    <button class="btn btn--block btn--tasks" id="tasks-btn" type="button">План и ревизия</button>
+    <div class="grid2 top-btns">
+      <button class="btn btn--tasks" id="tasks-btn" type="button">План и ревизия</button>
+      <button class="btn btn--stats" id="stats-btn" type="button">📊 Посетители</button>
+    </div>
     <div class="card calc-box">
       <div class="calc-box__head"><b>Калькулятор</b><label class="calc-box__m">наценка <input id="q-markup" type="number" inputmode="numeric">%</label></div>
       <input id="q-cost" type="number" inputmode="numeric" placeholder="Цена Kaspi, ₸">
@@ -101,6 +104,7 @@
 
   <!-- План, задачи, ревизия -->
   <section class="wrap" id="tasks-view" hidden></section>
+  <section class="wrap" id="stats-view" hidden></section>
 
   <!-- Редактор товара -->
   <section class="wrap" id="edit-view" hidden></section>

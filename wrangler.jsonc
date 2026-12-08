@@ -1,5 +1,5 @@
 // Настройка для Cloudflare: сайт — готовые файлы (собирать ничего не нужно),
-// worker.js только пересылает запросы помощника (/api/gemini/…) в Google Gemini.
+// worker.js пересылает запросы помощника к ИИ и ведёт счётчик посетителей (база D1 zakazy-stats).
 {
   "name": "zakazy",
   "main": "worker.js",
@@ -8,5 +8,9 @@
     "directory": ".",
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
-  }
+  },
+  // счётчик посетителей
+  "d1_databases": [
+    { "binding": "DB", "database_name": "zakazy-stats", "database_id": "345f8cff-4280-430e-a409-fd726df59a41" }
+  ]
 }

@@ -579,6 +579,36 @@
     });
   }
 
+  /* ---------- счётчик посетителей (без личных данных; владельца не считаем) ---------- */
+  var HIT_URL = /zakazy\.bulaevo\.workers\.dev$/.test(location.hostname) ? '/api/hit' : 'https://zakazy.bulaevo.workers.dev/api/hit';
+  function isOwner() {
+    try {
+      if (/[?&]me=1\b/.test(location.search)) localStorage.setItem('zk_own', '1');
+      if (/[?&]me=0\b/.test(location.search)) localStorage.removeItem('zk_own');
+      return localStorage.getItem('zk_own') === '1';
+    } catch (e) { return false; }
+  }
+  var OWNER = isOwner();
+  function hit(data) {
+    if (/^(localhost|127\.)/.test(location.hostname)) return;
+    data.p = location.pathname + location.hash;
+    data.r = document.referrer || '';
+    var body = JSON.stringify(data);
+    try { if (navigator.sendBeacon && navigator.sendBeacon(HIT_URL, body)) return; } catch (e) { /* дальше */ }
+    try { fetch(HIT_URL, { method: 'POST', body: body, mode: 'no-cors', keepalive: true }); } catch (e) { /* не важно */ }
+  }
+  if (OWNER) hit({ e: 'own' });
+  else {
+    hit({ e: 'view' });
+    window.addEventListener('hashchange', function () { if (/^#\/p\//.test(location.hash)) hit({ e: 'view' }); });
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href^="https://wa.me/"]');
+      if (!a) return;
+      var m = location.hash.match(/^#\/p\/([^/?#]+)/);
+      hit({ e: 'order', id: a.id === 'p-order' && m ? decodeURIComponent(m[1]) : (/^#\/cart/.test(location.hash) ? 'корзина' : 'вопрос') });
+    }, true);
+  }
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();

@@ -327,7 +327,8 @@
 
   function showList() {
     S.edit = null;
-    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#chat-view').hidden = true; $('#orders-view').hidden = true; $('#list-view').hidden = false;
+    $('#edit-view').hidden = true; $('#prices-view').hidden = true; $('#tasks-view').hidden = true; $('#ai-view').hidden = true; $('#chat-view').hidden = true; $('#orders-view').hidden = true; $('#stats-view').hidden = true; $('#list-view').hidden = false;
+    markOwner();
     $('#prices-date').value = S.config.pricesUpdatedAt || '';
     $('#q-markup').value = markup();
     var q = $('#filter').value.toLowerCase().replace(/ё/g, 'е');
@@ -1510,6 +1511,70 @@
     });
   }
 
+  /* ---------------- посетители сайта (счётчик на Cloudflare) ---------------- */
+
+  var STATS_BASE = /zakazy\.bulaevo\.workers\.dev$/.test(location.hostname) ? '/api/' : 'https://zakazy.bulaevo.workers.dev/api/';
+  function statsFetch(path, method) {
+    return fetch(STATS_BASE + path, { method: method || 'GET', headers: { Authorization: 'Bearer ' + S.token }, cache: 'no-store' })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) throw new Error((d.error && d.error.message) || ('ошибка ' + r.status)); return d; }); });
+  }
+  // этот браузер и IP — владелец, их не считаем
+  function markOwner() {
+    try { localStorage.setItem('zk_own', '1'); } catch (e) { /* приватный режим */ }
+    if (S.ownMarked || !S.token) return;
+    S.ownMarked = true;
+    statsFetch('own', 'POST').catch(function () { S.ownMarked = false; });
+  }
+
+  function showStats() {
+    $('#list-view').hidden = true;
+    var box = $('#stats-view'); box.hidden = false;
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-st="back" type="button">‹ Назад</button><h1>Посетители</h1></div><p class="muted">Загружаю…</p>';
+    window.scrollTo(0, 0);
+    statsFetch('stats').then(function (d) { drawStats(d); }).catch(function (e) {
+      box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-st="back" type="button">‹ Назад</button><h1>Посетители</h1></div>' +
+        '<div class="card"><p>Не удалось загрузить: ' + esc(e.message) + '</p><button class="btn btn--block" data-st="reload" type="button">Ещё раз</button></div>';
+    });
+  }
+  function drawStats(d) {
+    var byDay = {}; (d.days || []).forEach(function (x) { byDay[x.day] = x; });
+    var z = { u: 0, v: 0, o: 0 }, t = byDay[d.today] || z, y = byDay[d.yesterday] || z;
+    function tile(name, x) {
+      x = x || z;
+      return '<div class="st-tile"><span>' + name + '</span><b>' + (x.u || 0) + '</b><small>' + plural(x.u || 0, 'человек', 'человека', 'человек') +
+        '<br>просмотров ' + (x.v || 0) + ' · «Заказать» ' + (x.o || 0) + '</small></div>';
+    }
+    var max = Math.max.apply(null, [1].concat((d.days || []).map(function (x) { return x.u; })));
+    var bars = '', base = new Date(d.today + 'T12:00:00Z');
+    for (var i = 0; i < 14; i++) {
+      var k = new Date(base - i * 86400000).toISOString().slice(0, 10), x = byDay[k] || z;
+      bars += '<div class="st-bar"><span>' + k.slice(8) + '.' + k.slice(5, 7) + '</span><i style="width:' + Math.round((x.u || 0) / max * 100) + '%"></i><b>' + (x.u || 0) + '</b></div>';
+    }
+    function title(id) { var p = S.products.filter(function (q) { return q.id === id; })[0]; return p ? p.title : id; }
+    function list(name, rows, fmt) {
+      if (!rows || !rows.length) return '';
+      return '<div class="card"><b>' + name + '</b>' + rows.map(function (r) {
+        return '<div class="st-row"><span>' + esc(fmt ? fmt(r.k) : r.k) + '</span><b>' + r.n + '</b></div>';
+      }).join('') + '</div>';
+    }
+    var recent = (d.recent || []).map(function (r) {
+      var dt = new Date(r.ts);
+      return '<div class="st-row st-row--sm"><span>' + dt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) +
+        ' · ' + esc(r.city || '?') + ' · ' + esc(r.dev || '') + ' · гость ' + esc(r.who) + '</span><span>' + (r.ev === 'order' ? '💬 Заказать' : '👀') + (r.prod ? ' ' + esc(title(r.prod)) : '') + '</span></div>';
+    }).join('');
+    $('#stats-view').innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-st="back" type="button">‹ Назад</button><h1>Посетители</h1>' +
+      '<button class="btn btn--ghost btn--small" data-st="reload" type="button">↻</button></div>' +
+      '<div class="st-tiles">' + tile('Сегодня', t) + tile('Вчера', y) + tile('7 дней', d.d7) + tile('30 дней', d.d30) + '</div>' +
+      '<div class="card"><b>Люди по дням</b>' + bars + '</div>' +
+      list('Смотрели товары (людей)', d.prods, title) +
+      list('Нажали «Заказать»', d.orders, title) +
+      list('Откуда пришли', d.refs) + list('Города', d.cities) + list('Устройства', d.devs) +
+      (recent ? '<div class="card"><b>Последние заходы</b>' + recent + '</div>' : '') +
+      '<p class="muted">Человек = уникальный IP за день (сам IP не хранится). Ваши заходы не считаются' + (d.ownToday ? ' (сегодня отсеяно ' + d.ownToday + ')' : '') +
+      '. Если открываете сайт в другом браузере или в Telegram — откройте там один раз ссылку <b>' + esc(location.origin + location.pathname.replace(/admin(\.html)?$/, '')) + '?me=1</b>, и он тоже перестанет считаться.</p>';
+  }
+  function plural(n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
+
   /* ---------------- экран «Обновить цены» ---------------- */
 
   function showPrices() {
@@ -2089,6 +2154,13 @@
     $('#tasks-btn').addEventListener('click', showTasks);
     $('#ai-btn').addEventListener('click', showChat);
     $('#orders-btn').addEventListener('click', function () { showOrders(); });
+    $('#stats-btn').addEventListener('click', showStats);
+    $('#stats-view').addEventListener('click', function (e) {
+      var el = e.target.closest('[data-st]'); if (!el) return;
+      var a = el.getAttribute('data-st');
+      if (a === 'back') return showList();
+      if (a === 'reload') return showStats();
+    });
     var ov = $('#orders-view');
     ov.addEventListener('click', function (e) {
       var el = e.target.closest('[data-or]'); if (!el) return;
