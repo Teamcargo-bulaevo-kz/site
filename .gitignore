@@ -1,0 +1,4 @@
+.wrangler/
+node_modules/
+worker-test.js
+wrangler-test.jsonc

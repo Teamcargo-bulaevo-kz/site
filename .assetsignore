@@ -10,3 +10,4 @@ node_modules
 STATUS.md
 worker.js
 admin-crm.json
+.gitignore
