@@ -1343,7 +1343,8 @@
     if (!S.chat) S.chat = loadChat();
     box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ch="back" type="button">‹ Назад</button><h1>Помощник</h1>' +
       '<button class="btn btn--ghost btn--small" data-ch="memory" type="button">🧠 ' + S.crm.memory.length + '</button>' +
-      '<button class="btn btn--ghost btn--small" data-ch="new" type="button">Новый чат</button>' +
+      '<button class="btn btn--ghost btn--small" data-ch="chats" type="button" title="Все чаты">💬</button>' +
+      '<button class="btn btn--ghost btn--small" data-ch="new" type="button" title="Новый чат">＋</button>' +
       '<button class="btn btn--ghost btn--small" data-ch="settings" type="button" title="Настройки ИИ">⚙</button></div>' +
       '<div class="chat" id="chat-log"></div>' +
       '<div class="chat-input"><div class="imgs" id="chat-pending"></div>' +
@@ -1355,15 +1356,53 @@
     drawChat();
   }
 
-  // Переписка хранится на этом устройстве (без картинок), долгая память — в admin-crm.json
-  function loadChat() {
-    var c = { history: [], images: [], n: 0, view: [] };
-    try { var d = JSON.parse(localStorage.getItem('adm_chat') || 'null'); if (d) { c.history = d.history || []; c.view = d.view || []; c.model = d.model; } } catch (e) { /* пусто */ }
-    return c;
+  // Чаты хранятся на этом устройстве (без картинок, до 30 штук), долгая память — в admin-crm.json
+  var CHATS_KEY = 'adm_chats';
+  function chatsAll() {
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(CHATS_KEY) || 'null'); } catch (e) { /* пусто */ }
+    if (!d) {
+      d = { cur: null, list: [] };
+      // переносим единственный старый чат
+      try {
+        var old = JSON.parse(localStorage.getItem('adm_chat') || 'null');
+        if (old && old.history && old.history.length) { var id = 'c' + Date.now().toString(36); d.list.push({ id: id, title: chatTitle(old.history), at: Date.now(), history: old.history, view: old.view || [] }); d.cur = id; }
+      } catch (e) { /* пусто */ }
+    }
+    return d;
+  }
+  function chatsPut(d) {
+    var n = d.list.length;
+    while (n > 0) {
+      try { localStorage.setItem(CHATS_KEY, JSON.stringify(d)); localStorage.removeItem('adm_chat'); return; }
+      catch (e) { d.list = d.list.slice(0, --n); } // нет места — убираем самые старые
+    }
+  }
+  function chatTitle(h) {
+    for (var i = 0; i < h.length; i++) {
+      var t = h[i].role === 'user' && (h[i].parts || []).filter(function (p) { return p.text && !/^Изображение \d+:$/.test(p.text) && p.text.charAt(0) !== '['; })[0];
+      if (t) return t.text.replace(/\s+/g, ' ').slice(0, 70);
+    }
+    return 'Без названия';
+  }
+  function newChat() { return { id: 'c' + Date.now().toString(36), history: [], images: [], n: 0, view: [] }; }
+  function loadChat(id) {
+    var d = chatsAll(), e = d.list.filter(function (c) { return c.id === (id || d.cur); })[0];
+    if (!e) return newChat();
+    return { id: e.id, history: e.history || [], images: [], n: 0, view: e.view || [] };
   }
   function storeChat() {
+    if (!S.chat || !S.chat.history.length) return;
     var h = S.chat.history.map(function (c) {
-      var o = { role: c.role, parts: (c.parts || []).map(function (p) { return p.inline_data ? { text: '[изображение — в этом разговоре уже недоступно]' } : p; }) };
+      var o = { role: c.role, parts: (c.parts || []).map(function (p) {
+        if (p.inline_data) return { text: '[изображение — в этом разговоре уже недоступно]' };
+        // длинные ответы инструментов в архиве сокращаем
+        if (p.functionResponse) {
+          var t = JSON.stringify(p.functionResponse.response || {});
+          if (t.length > 2500) { var q = {}; Object.keys(p).forEach(function (k) { q[k] = p[k]; }); q.functionResponse = { name: p.functionResponse.name, response: { cut: t.slice(0, 2500) + '…' } }; return q; }
+        }
+        return p;
+      }) };
       if (c._from) o._from = c._from;
       return o;
     });
@@ -1374,8 +1413,27 @@
       h = h.slice(k);
     }
     var v = S.chat.view.filter(function (m) { return !m.tmp; }).slice(-80).map(function (m) { return { kind: m.kind, text: m.text }; });
-    try { localStorage.setItem('adm_chat', JSON.stringify({ history: h, view: v })); }
-    catch (e) { try { localStorage.setItem('adm_chat', JSON.stringify({ history: h.slice(-10), view: v.slice(-20) })); } catch (e2) { /* нет места */ } }
+    var d = chatsAll();
+    var e = { id: S.chat.id, title: chatTitle(S.chat.history), at: Date.now(), history: h, view: v };
+    d.list = [e].concat(d.list.filter(function (c) { return c.id !== S.chat.id; })).slice(0, 30);
+    d.cur = S.chat.id;
+    chatsPut(d);
+  }
+  function setCurChat(id) { var d = chatsAll(); d.cur = id; chatsPut(d); }
+
+  function showChats() {
+    var d = chatsAll(), box = $('#chat-view');
+    box.innerHTML = '<div class="ed-head"><button class="btn btn--ghost btn--small" data-ch="back-chat" type="button">‹ Чат</button><h1>Чаты</h1>' +
+      '<button class="btn btn--primary btn--small" data-ch="new" type="button">+ Новый</button></div>' +
+      (d.list.length ? d.list.map(function (c) {
+        var dt = new Date(c.at), n = (c.view || []).filter(function (m) { return m.kind === 'me'; }).length;
+        return '<div class="chats__item' + (S.chat && S.chat.id === c.id ? ' chats__item--cur' : '') + '" data-ch="open" data-id="' + esc(c.id) + '">' +
+          '<div class="chats__main"><div class="chats__title">' + esc(c.title || 'Без названия') + '</div>' +
+          '<div class="chats__meta">' + dt.toLocaleDateString('ru-RU') + ' ' + dt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + ' · сообщений: ' + n + '</div></div>' +
+          '<button class="icon-x" data-ch="chat-del" data-id="' + esc(c.id) + '" type="button" title="Удалить">×</button></div>';
+      }).join('') : '<p class="muted">Чатов пока нет.</p>') +
+      '<p class="muted">Чаты хранятся на этом устройстве (до 30 последних). Важное помощник записывает в память 🧠 — она общая для всех устройств.</p>';
+    window.scrollTo(0, 0);
   }
 
   function drawChat() {
@@ -1582,6 +1640,7 @@
         (p.images || []).map(function (src, k) {
           return '<div class="img-item"><img src="' + esc(imgSrc(src)) + '" alt="">' +
             (k ? '<button type="button" class="left" data-a="img-first" data-k="' + k + '" title="Сделать главным">★</button>' : '') +
+            '<button type="button" class="edit" data-a="img-edit" data-k="' + k + '" title="Редактировать">✎</button>' +
             '<button type="button" data-a="img-del" data-k="' + k + '" title="Убрать">×</button></div>';
         }).join('') +
         ((p.images || []).length < 5 ? '<label class="img-add">+ Фото<br>с телефона<input type="file" accept="image/*" multiple data-a="img-add"></label>' : '') +
@@ -1785,9 +1844,20 @@
     });
   }
 
-  function openCropper(img, done, init) {
+  // поворот на 90° по часовой
+  function rotated(img) {
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, c = document.createElement('canvas');
+    c.width = h; c.height = w;
+    var x = c.getContext('2d'); x.translate(h, 0); x.rotate(Math.PI / 2); x.drawImage(img, 0, 0);
+    return c;
+  }
+
+  function openCropper(img, done, init, fx) {
     var box = $('#crop'), cv = $('#crop-canvas'), zoom = $('#crop-zoom'), ctx = cv.getContext('2d');
-    var W = img.naturalWidth, H = img.naturalHeight, N = 600;
+    var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height, N = 600;
+    fx = fx || { b: 100, c: 100, white: false };
+    var br = $('#crop-bright'), co = $('#crop-contrast'), wh = $('#crop-white');
+    br.value = fx.b; co.value = fx.c; wh.checked = fx.white;
     cv.width = N; cv.height = N;
     var contain = N / Math.max(W, H), cover = N / Math.min(W, H);
     // масштаб и центр кадра в координатах фото
@@ -1809,7 +1879,9 @@
     }
     function draw(c, size) {
       var k = size / N, x = c.getContext('2d');
-      x.fillStyle = bg(); x.fillRect(0, 0, size, size);
+      x.filter = 'none';
+      x.fillStyle = fx.white ? '#fff' : bg(); x.fillRect(0, 0, size, size);
+      if (fx.b !== 100 || fx.c !== 100) x.filter = 'brightness(' + fx.b + '%) contrast(' + fx.c + '%)';
       x.drawImage(img, (N / 2 - st.cx * st.s) * k, (N / 2 - st.cy * st.s) * k, W * st.s * k, H * st.s * k);
     }
     function clampC() {
@@ -1835,16 +1907,42 @@
       st.cx = drag.cx - (e.clientX - drag.x) * r / st.s; st.cy = drag.cy - (e.clientY - drag.y) * r / st.s; render();
     };
     cv.onpointerup = cv.onpointercancel = function () { drag = null; };
-    function close(url) { box.hidden = true; zoom.oninput = cv.onpointerdown = cv.onpointermove = null; $('#crop-ok').onclick = $('#crop-skip').onclick = $('#crop-fit').onclick = null; done(url); }
+    function off() { zoom.oninput = cv.onpointerdown = cv.onpointermove = br.oninput = co.oninput = wh.onchange = null; $('#crop-ok').onclick = $('#crop-skip').onclick = $('#crop-fit').onclick = $('#crop-rot').onclick = $('#crop-reset').onclick = null; }
+    function close(url) { box.hidden = true; off(); done(url); }
+    br.oninput = function () { fx.b = Number(br.value); render(); };
+    co.oninput = function () { fx.c = Number(co.value); render(); };
+    wh.onchange = function () { fx.white = wh.checked; render(); };
+    $('#crop-reset').onclick = function () { fx.b = 100; fx.c = 100; br.value = co.value = 100; render(); };
+    $('#crop-rot').onclick = function () { off(); openCropper(rotated(img), done, null, fx); };
     $('#crop-fit').onclick = function () { st.s = contain; zoom.value = 0; st.cx = W / 2; st.cy = H / 2; render(); };
     $('#crop-skip').onclick = function () { close(null); };
     $('#crop-ok').onclick = function () {
       var out = document.createElement('canvas'), size = 800; out.width = size; out.height = size; draw(out, size);
-      var q = 0.85, url = out.toDataURL('image/jpeg', q);
+      var q = 0.85, url;
+      try { url = out.toDataURL('image/jpeg', q); } catch (e) { toast('Это фото с другого сайта — его нельзя изменить. Скачайте и добавьте с телефона', 6000); return close(null); }
       while (url.length * 0.75 > 140 * 1024 && q > 0.5) { q -= 0.07; url = out.toDataURL('image/jpeg', q); }
       close(url);
     };
     box.hidden = false; render();
+  }
+
+  // открыть уже добавленное фото в редакторе и заменить его
+  function editImage(k) {
+    readForm();
+    var p = S.edit, old = p.images[k], img = new Image();
+    img.onerror = function () { toast('Фото ещё не загрузилось на сайт — попробуйте через пару минут', 5000); };
+    img.onload = function () {
+      openCropper(img, function (url) {
+        if (!url) return;
+        var path = 'images/' + slug(p.id + '-' + p.title) + '-' + Date.now().toString(36) + '.jpg';
+        S.files[path] = { b64: url.split(',')[1], dataUrl: url };
+        p.images[k] = path;
+        if (S.files[old]) delete S.files[old];
+        toast('Фото изменено');
+        renderEditor();
+      }, null);
+    };
+    img.src = imgSrc(old);
   }
 
   function slug(s) {
@@ -1938,7 +2036,9 @@
       S.files = {}; S.remove = {};
       updateSavebar();
       toast('Опубликовано! Сайт обновится через 1–2 минуты', 5000);
-      showList();
+      // из чата, заказов и задач не выкидываем — остаёмся на том же экране
+      if (!$('#list-view').hidden || !$('#edit-view').hidden) showList();
+      else if (!$('#tasks-view').hidden) showTasks();
     }).catch(function (e) {
       toast(e.message, 7000);
     }).then(function () { btn.disabled = false; btn.textContent = 'Опубликовать'; });
@@ -2041,7 +2141,17 @@
       var a = el.getAttribute('data-ch');
       if (a === 'back') return showList();
       if (a === 'old') return showAi();
-      if (a === 'new') { localStorage.removeItem('adm_chat'); S.chat = null; return showChat(); }
+      if (a === 'new') { if (S.chat && S.chat.busy) return toast('Дождитесь ответа'); S.chat = newChat(); return showChat(); }
+      if (a === 'chats') return showChats();
+      if (a === 'chat-del') {
+        e.stopPropagation();
+        if (!confirm('Удалить этот чат?')) return;
+        var dd = chatsAll(), did = el.getAttribute('data-id');
+        dd.list = dd.list.filter(function (c) { return c.id !== did; }); if (dd.cur === did) dd.cur = null; chatsPut(dd);
+        if (S.chat && S.chat.id === did) S.chat = newChat();
+        return showChats();
+      }
+      if (a === 'open') { if (S.chat && S.chat.busy) return toast('Дождитесь ответа'); S.chat = loadChat(el.getAttribute('data-id')); setCurChat(S.chat.id); return showChat(); }
       if (a === 'memory') return showMemory();
       if (a === 'settings') return showAi();
       if (a === 'back-chat') return showChat();
@@ -2174,6 +2284,7 @@
         S.edit = null; updateSavebar(); backFromEditor();
       }
       else if (a === 'img-del') { p.images.splice(k, 1); renderEditor(); } // сам файл удалится при «Готово»
+      else if (a === 'img-edit') editImage(k);
       else if (a === 'img-first') { p.images.unshift(p.images.splice(k, 1)[0]); renderEditor(); }
       else if (a === 'var-add') { p.variants.push({ code: '', label: '', price: 0 }); renderEditor(); }
       else if (a === 'var-del') { p.variants.splice(k, 1); renderEditor(); }
