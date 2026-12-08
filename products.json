@@ -167,7 +167,7 @@
     "images": [
       "images/ng-011-elka-snezhnyy-pushistik-mxee68gn0.jpg"
     ],
-    "inStock": true,
+    "inStock": false,
     "priceDate": "2026-12-08",
     "specs": {
       "Материал": "Пластик, хвоя с инеем",
