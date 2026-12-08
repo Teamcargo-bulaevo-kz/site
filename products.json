@@ -5,11 +5,12 @@
     "title": "Ёлка «Метелица» со снегом",
     "description": "Заснеженная ёлка, плотная хвоя",
     "images": [
-      "images/ng-005-elka-metelica-so-snegom-mxee9n2m0.jpg"
+      "images/ng-005-elka-metelica-so-snegom-mxee9n2m0.jpg",
+      "images/ng-005-elka-metelica-so-snegom-mxeehjuy0.jpg"
     ],
     "badge": "Хит",
     "inStock": true,
-    "priceDate": "2026-12-04",
+    "priceDate": "2026-12-08",
     "specs": {
       "Тип": "Искусственная ёлка",
       "Высота": "180 см, 210 см, 240 см"
@@ -18,7 +19,7 @@
       {
         "code": "NG-005-180",
         "label": "180 см",
-        "price": 18500
+        "price": 19500
       },
       {
         "code": "NG-005-210",
