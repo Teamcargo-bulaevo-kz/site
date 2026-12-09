@@ -366,10 +366,10 @@
   function metaOf(id) { return S.data.meta[id] || {}; }
   function daysSince(iso) { return iso ? Math.floor((new Date(today()) - new Date(iso)) / 864e5) : 9999; }
   function siteLink(id) { return location.origin + location.pathname.replace(/admin(\.html)?$/, '') + '#/p/' + encodeURIComponent(id); }
-  function copyText(t) {
-    var done = function () { toast('Ссылка скопирована'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { prompt('Скопируйте ссылку', t); });
-    else prompt('Скопируйте ссылку', t);
+  function copyText(t, what) {
+    var done = function () { toast((what || 'Ссылка') + ' скопирована'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, function () { prompt('Скопируйте', t); });
+    else prompt('Скопируйте', t);
   }
   function isDemo(p) { return !p.images || !p.images.length || p.images.every(function (s) { return /\.svg$/i.test(s); }); }
 
@@ -1575,6 +1575,145 @@
   }
   function plural(n, a, b, c) { var m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; }
 
+  /* ---------------- картинки с ценами для WhatsApp ---------------- */
+
+  var SITE_URL = 'https://zakazy.bulaevo.workers.dev/';
+  var promoFont = null;
+  function loadPromoFont() {
+    if (promoFont) return promoFont;
+    var fb = 'system-ui, -apple-system, Roboto, Arial, sans-serif';
+    var ranges = { latin: 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+20B8, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD',
+      cyrillic: 'U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116' };
+    promoFont = (window.FontFace && document.fonts ? Promise.all(['latin', 'cyrillic'].map(function (n) {
+      return new FontFace('InterPromo', 'url(fonts/inter-' + n + '-wght-normal.woff2)', { weight: '100 900', unicodeRange: ranges[n] }).load().then(function (f) { document.fonts.add(f); });
+    })).then(function () { return 'InterPromo, ' + fb; }) : Promise.reject()).catch(function () { return fb; });
+    return promoFont;
+  }
+  function loadImg(src) {
+    return new Promise(function (ok) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = function () { ok(null); }; i.src = src; });
+  }
+  function phoneText() {
+    var n = String(S.config.whatsappNumber || '').replace(/\D/g, '');
+    return n.length === 11 ? '+' + n[0] + ' ' + n.slice(1, 4) + ' ' + n.slice(4, 7) + ' ' + n.slice(7, 9) + ' ' + n.slice(9) : n;
+  }
+  function wrapText(x, text, maxW, maxLines) {
+    var words = String(text).split(/\s+/), lines = [], cur = '';
+    words.forEach(function (w) {
+      var t = cur ? cur + ' ' + w : w;
+      if (x.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+    });
+    if (cur) lines.push(cur);
+    if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
+    return lines;
+  }
+  function rrect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+
+  // Картинка 1080 px: фото, название, размеры с ценами, как заказать → Promise<canvas>
+  function promoCanvas(p) {
+    return Promise.all([loadPromoFont(), loadImg(imgSrc((p.images || [])[0] || 'og-cover.jpg'))]).then(function (r) {
+      var F = r[0], img = r[1], W = 1080, pad = 56;
+      var c = document.createElement('canvas'), x = c.getContext('2d');
+      var vs = (p.variants || []).filter(function (v) { return v.price > 0; });
+      var single = vs.length === 1 && /^(набор|шт|штука|комплект|)$/i.test(String(vs[0].label || '').trim());
+      var cols = vs.length > 3 ? 2 : 1, rows = single ? 1 : Math.ceil(vs.length / cols);
+      x.font = '700 58px ' + F;
+      var tl = wrapText(x, p.title, W - pad * 2, 2);
+      var free = Number(S.config.freeDeliveryFrom) || 0;
+      var panelH = 44 + tl.length * 68 + 18 + (single ? 96 : rows * 78) + 30 + 64 + (free ? 46 : 0) + 40;
+      c.width = W; c.height = W + panelH;
+      // фото
+      x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, W);
+      if (img) {
+        var k = Math.max(W / img.naturalWidth, W / img.naturalHeight);
+        x.drawImage(img, (W - img.naturalWidth * k) / 2, (W - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+      }
+      // плашки на фото
+      x.font = '700 34px ' + F;
+      var b1 = 'Без предоплаты', w1 = x.measureText(b1).width + 48;
+      x.fillStyle = 'rgba(15,61,46,.92)'; rrect(x, 32, 32, w1, 64, 32); x.fill();
+      x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(b1, 56, 65);
+      if (p.inStock === false) {
+        var b2 = 'Нет в наличии', w2 = x.measureText(b2).width + 48;
+        x.fillStyle = 'rgba(190,30,45,.92)'; rrect(x, W - 32 - w2, 32, w2, 64, 32); x.fill();
+        x.fillStyle = '#fff'; x.fillText(b2, W - 32 - w2 + 24, 65);
+      }
+      // нижняя панель
+      x.fillStyle = '#0f3d2e'; x.fillRect(0, W, W, panelH);
+      x.fillStyle = '#e8b84a'; x.fillRect(0, W, W, 8);
+      var y = W + 44;
+      x.textBaseline = 'top'; x.fillStyle = '#ffffff'; x.font = '700 58px ' + F;
+      tl.forEach(function (t) { x.fillText(t, pad, y); y += 68; });
+      y += 18;
+      if (single) {
+        x.font = '800 84px ' + F; x.fillStyle = '#ffd166'; x.fillText(money(vs[0].price), pad, y); y += 96;
+      } else {
+        var cw = (W - pad * 2 - (cols - 1) * 24) / cols;
+        vs.forEach(function (v, i) {
+          var cx = pad + (i % cols) * (cw + 24), cy = y + Math.floor(i / cols) * 78;
+          x.fillStyle = 'rgba(255,255,255,.08)'; rrect(x, cx, cy, cw, 64, 16); x.fill();
+          x.textBaseline = 'middle';
+          x.font = '500 36px ' + F; x.fillStyle = '#cfe3da'; x.textAlign = 'left'; x.fillText(String(v.label), cx + 22, cy + 33);
+          x.font = '800 42px ' + F; x.fillStyle = '#ffd166'; x.textAlign = 'right'; x.fillText(money(v.price), cx + cw - 22, cy + 33);
+          x.textAlign = 'left';
+        });
+        y += rows * 78;
+      }
+      y += 30; x.textBaseline = 'top';
+      x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(pad, y - 14, W - pad * 2, 2);
+      x.font = '700 38px ' + F; x.fillStyle = '#ffffff'; x.fillText('Заказ в WhatsApp: ' + phoneText(), pad, y + 6); y += 64;
+      if (free) { x.font = '500 32px ' + F; x.fillStyle = '#cfe3da'; x.fillText('Бесплатная доставка от ' + money(free) + ' · ' + SITE_URL.replace(/^https:\/\/|\/$/g, ''), pad, y); }
+      return c;
+    });
+  }
+  function promoText(list) {
+    return list.map(function (p) {
+      var vs = (p.variants || []).filter(function (v) { return v.price > 0; });
+      return '🎄 ' + p.title + '\n' + vs.map(function (v) { return (vs.length > 1 || !/^(набор|шт)$/i.test(v.label) ? v.label + ' — ' : '') + money(v.price); }).join('\n') + '\n' + siteLinkCf(p.id);
+    }).join('\n\n') + '\n\nБез предоплаты: заказываете — привожу — оплачиваете при получении. WhatsApp ' + phoneText();
+  }
+  function siteLinkCf(id) { return SITE_URL + '#/p/' + encodeURIComponent(id); }
+
+  function showPromo(list) {
+    var box = $('#promo'), allIds = list ? list.map(function (p) { return p.id; }) : null;
+    var prods = list || S.products;
+    S.promo = { prods: prods, files: [] };
+    box.innerHTML = '<div class="crop__box promo__box"><div class="promo__head"><b>Картинки для WhatsApp</b><button class="icon-x" data-pr="close" type="button">×</button></div>' +
+      (list ? '' : '<p class="muted">Отметьте товары. По умолчанию — всё, что есть в наличии.</p><div class="promo__pick">' + prods.map(function (p) {
+        return '<label class="promo__item"><input type="checkbox" value="' + esc(p.id) + '"' + (p.inStock === false ? '' : ' checked') + '> ' + esc(p.title) + '</label>';
+      }).join('') + '</div><button class="btn btn--primary btn--block" data-pr="make" type="button">Сделать картинки</button>') +
+      '<div id="promo-out"></div></div>';
+    box.hidden = false;
+    if (list) makePromo(allIds);
+  }
+  function makePromo(ids) {
+    var out = $('#promo-out'), prods = S.promo.prods.filter(function (p) { return ids.indexOf(p.id) !== -1; });
+    if (!prods.length) return toast('Отметьте хотя бы один товар');
+    out.innerHTML = '<p class="muted">Рисую…</p>';
+    var files = [];
+    prods.reduce(function (ch, p) {
+      return ch.then(function () { return promoCanvas(p); }).then(function (c) {
+        return new Promise(function (ok) { c.toBlob(function (b) { files.push({ p: p, blob: b, url: URL.createObjectURL(b), name: slug(p.id + '-' + p.title) + '.jpg' }); ok(); }, 'image/jpeg', 0.9); });
+      });
+    }, Promise.resolve()).then(function () {
+      S.promo.files = files; S.promo.sel = prods;
+      var canShare = !!(navigator.canShare && window.File && navigator.canShare({ files: [new File([files[0].blob], files[0].name, { type: 'image/jpeg' })] }));
+      out.innerHTML = '<div class="promo__acts">' +
+          (canShare ? '<button class="btn btn--primary" data-pr="share-all" type="button">Отправить ' + (files.length > 1 ? 'все (' + files.length + ')' : '') + ' в WhatsApp</button>' : '') +
+          '<button class="btn' + (canShare ? ' btn--ghost' : ' btn--primary') + '" data-pr="dl-all" type="button">Скачать' + (files.length > 1 ? ' все' : '') + '</button>' +
+          '<button class="btn btn--ghost" data-pr="text" type="button">Копировать текст</button></div>' +
+        files.map(function (f, k) {
+          return '<div class="promo__card"><img src="' + f.url + '" alt="">' +
+            '<div class="promo__acts">' + (canShare ? '<button class="btn btn--small" data-pr="share" data-k="' + k + '" type="button">Отправить</button>' : '') +
+            '<a class="btn btn--small btn--ghost" href="' + f.url + '" download="' + esc(f.name) + '">Скачать</a></div></div>';
+        }).join('') +
+        '<p class="muted">«Отправить» откроет выбор приложения — выберите WhatsApp и группу. Текст с ценами и ссылками можно вставить следом.</p>';
+    }).catch(function (e) { out.innerHTML = '<p>Не получилось: ' + esc(e.message) + '</p>'; });
+  }
+  function sharePromo(list) {
+    var files = list.map(function (f) { return new File([f.blob], f.name, { type: 'image/jpeg' }); });
+    navigator.share({ files: files }).catch(function (e) { if (e && e.name !== 'AbortError') toast('Не удалось отправить: ' + e.message, 5000); });
+  }
+
   /* ---------------- экран «Обновить цены» ---------------- */
 
   function showPrices() {
@@ -1749,7 +1888,8 @@
         (isNew ? '<p class="muted">Дата добавления поставится сама.</p>'
           : '<p>Добавлен: <b>' + esc(shortDate(metaOf(p.id).added) || '—') + '</b> · ревизия: <b>' + esc(metaOf(p.id).rev ? shortDate(metaOf(p.id).rev) : 'не было') + '</b></p>' +
             '<div class="link-row"><input readonly value="' + esc(siteLink(p.id)) + '"><button type="button" class="btn btn--ghost btn--small" data-a="copy-link">Копировать</button></div>' +
-            '<p class="muted">Ссылка на товар на сайте — для клиентов и статуса WhatsApp.</p>') +
+            '<p class="muted">Ссылка на товар на сайте — для клиентов и статуса WhatsApp.</p>' +
+            '<button type="button" class="btn btn--block btn--promo" data-a="promo">📣 Картинка с ценами для WhatsApp</button>') +
         '<label class="field"><span>Заметка для себя (видна только в админке)</span><textarea id="ed-note" placeholder="Продавец, сроки, договорённости…">' + esc(p._note != null ? p._note : (metaOf(p.id).note || '')) + '</textarea></label>' +
       '</div>' +
       '<div class="card">' +
@@ -2155,6 +2295,17 @@
     $('#ai-btn').addEventListener('click', showChat);
     $('#orders-btn').addEventListener('click', function () { showOrders(); });
     $('#stats-btn').addEventListener('click', showStats);
+    $('#promo-btn').addEventListener('click', function () { showPromo(); });
+    $('#promo').addEventListener('click', function (e) {
+      var el = e.target.closest('[data-pr]'); if (!el) return;
+      var a = el.getAttribute('data-pr'), P = S.promo;
+      if (a === 'close') { $('#promo').hidden = true; (P.files || []).forEach(function (f) { URL.revokeObjectURL(f.url); }); return; }
+      if (a === 'make') return makePromo(Array.prototype.slice.call(document.querySelectorAll('#promo .promo__pick input:checked')).map(function (i) { return i.value; }));
+      if (a === 'share') return sharePromo([P.files[Number(el.getAttribute('data-k'))]]);
+      if (a === 'share-all') return sharePromo(P.files);
+      if (a === 'text') return copyText(promoText(P.sel), 'Подпись');
+      if (a === 'dl-all') P.files.forEach(function (f, k) { setTimeout(function () { var l = document.createElement('a'); l.href = f.url; l.download = f.name; document.body.appendChild(l); l.click(); l.remove(); }, k * 400); });
+    });
     $('#stats-view').addEventListener('click', function (e) {
       var el = e.target.closest('[data-st]'); if (!el) return;
       var a = el.getAttribute('data-st');
@@ -2369,6 +2520,7 @@
         fixCodes(p); renderEditor(); toast('Варианты заполнены: ' + rows.length);
       }
       else if (a === 'copy-link') copyText(siteLink(p.id));
+      else if (a === 'promo') { readForm(); showPromo([p]); }
       else if (a === 'apply') applyEdit();
       else if (a === 'dup') {
         var copy = clone(p); copy.id = nextId(p.section); copy.title = p.title + ' (копия)';

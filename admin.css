@@ -227,3 +227,15 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .st-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
 .st-row:last-child { border-bottom: 0; }
 .st-row--sm { font-size: 12px; flex-direction: column; gap: 2px; }
+/* картинки для WhatsApp */
+.btn--promo { margin-top: 8px; background: #2b2410; color: #ffd166; border: 1px solid #5a4a1c; }
+.promo { align-items: flex-start; overflow-y: auto; }
+.promo__box { max-width: 520px; margin: 12px auto; }
+.promo__head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.promo__pick { max-height: 40vh; overflow-y: auto; margin: 8px 0 12px; }
+.promo__item { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
+.promo__item input { width: auto; min-height: 0; }
+.promo__acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.promo__acts .btn { flex: 1; text-decoration: none; text-align: center; }
+.promo__card { margin: 12px 0; }
+.promo__card img { width: 100%; border-radius: 12px; display: block; }
