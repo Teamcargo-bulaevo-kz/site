@@ -1577,7 +1577,6 @@
 
   /* ---------------- картинки с ценами для WhatsApp ---------------- */
 
-  var SITE_URL = 'https://zakazy.bulaevo.workers.dev/';
   var promoFont = null;
   function loadPromoFont() {
     if (promoFont) return promoFont;
@@ -1592,86 +1591,60 @@
   function loadImg(src) {
     return new Promise(function (ok) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = function () { ok(null); }; i.src = src; });
   }
-  function phoneText() {
-    var n = String(S.config.whatsappNumber || '').replace(/\D/g, '');
-    return n.length === 11 ? '+' + n[0] + ' ' + n.slice(1, 4) + ' ' + n.slice(4, 7) + ' ' + n.slice(7, 9) + ' ' + n.slice(9) : n;
+  function promoPrice(n) { return String(Math.round(Number(n) || 0)) + ' ТГ'; }
+  // текст с разрядкой букв (letterSpacing есть не во всех браузерах — рисуем по буквам)
+  function spacedW(x, text, sp) { var ch = String(text).split(''); return ch.reduce(function (a, c) { return a + x.measureText(c).width; }, 0) + sp * (ch.length - 1); }
+  function spaced(x, text, px, y, sp, right) {
+    var chars = String(text).split(''), w = spacedW(x, text, sp);
+    var cx = right ? px - w : px;
+    chars.forEach(function (ch) { x.fillText(ch, cx, y); cx += x.measureText(ch).width + sp; });
+    return w;
   }
-  function wrapText(x, text, maxW, maxLines) {
+  function spacedLines(x, text, maxW, sp, maxLines) {
     var words = String(text).split(/\s+/), lines = [], cur = '';
-    words.forEach(function (w) {
-      var t = cur ? cur + ' ' + w : w;
-      if (x.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
-    });
+    var width = function (t) { return spacedW(x, t, sp); };
+    words.forEach(function (w) { var t = cur ? cur + ' ' + w : w; if (width(t) > maxW && cur) { lines.push(cur); cur = w; } else cur = t; });
     if (cur) lines.push(cur);
-    if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
-    return lines;
+    return lines.slice(0, maxLines);
   }
-  function rrect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
-
-  // Картинка 1080 px: фото, название, размеры с ценами, как заказать → Promise<canvas>
   function promoCanvas(p) {
     return Promise.all([loadPromoFont(), loadImg(imgSrc((p.images || [])[0] || 'og-cover.jpg'))]).then(function (r) {
-      var F = r[0], img = r[1], W = 1080, pad = 56;
+      var F = r[0], img = r[1], W = 1080, m = 150, rowH = 92, sp = 7;
       var c = document.createElement('canvas'), x = c.getContext('2d');
       var vs = (p.variants || []).filter(function (v) { return v.price > 0; });
-      var single = vs.length === 1 && /^(набор|шт|штука|комплект|)$/i.test(String(vs[0].label || '').trim());
-      var cols = vs.length > 3 ? 2 : 1, rows = single ? 1 : Math.ceil(vs.length / cols);
-      x.font = '700 58px ' + F;
-      var tl = wrapText(x, p.title, W - pad * 2, 2);
-      var free = Number(S.config.freeDeliveryFrom) || 0;
-      var panelH = 44 + tl.length * 68 + 18 + (single ? 96 : rows * 78) + 30 + 64 + (free ? 46 : 0) + 40;
-      c.width = W; c.height = W + panelH;
-      // фото
-      x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, W);
+      x.font = '700 40px ' + F;
+      var tl = spacedLines(x, String(p.title).toUpperCase(), W - m * 2 + 60, 5, 2);
+      var titleH = 40 + tl.length * 54 + 14;
+      var H = W + titleH + vs.length * rowH + 50;
+      c.width = W; c.height = H;
+      x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
       if (img) {
         var k = Math.max(W / img.naturalWidth, W / img.naturalHeight);
+        x.save(); x.beginPath(); x.rect(0, 0, W, W); x.clip();
         x.drawImage(img, (W - img.naturalWidth * k) / 2, (W - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+        x.restore();
       }
-      // плашки на фото
-      x.font = '700 34px ' + F;
-      var b1 = 'Без предоплаты', w1 = x.measureText(b1).width + 48;
-      x.fillStyle = 'rgba(15,61,46,.92)'; rrect(x, 32, 32, w1, 64, 32); x.fill();
-      x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(b1, 56, 65);
-      if (p.inStock === false) {
-        var b2 = 'Нет в наличии', w2 = x.measureText(b2).width + 48;
-        x.fillStyle = 'rgba(190,30,45,.92)'; rrect(x, W - 32 - w2, 32, w2, 64, 32); x.fill();
-        x.fillStyle = '#fff'; x.fillText(b2, W - 32 - w2 + 24, 65);
-      }
-      // нижняя панель
-      x.fillStyle = '#0f3d2e'; x.fillRect(0, W, W, panelH);
-      x.fillStyle = '#e8b84a'; x.fillRect(0, W, W, 8);
-      var y = W + 44;
-      x.textBaseline = 'top'; x.fillStyle = '#ffffff'; x.font = '700 58px ' + F;
-      tl.forEach(function (t) { x.fillText(t, pad, y); y += 68; });
-      y += 18;
-      if (single) {
-        x.font = '800 84px ' + F; x.fillStyle = '#ffd166'; x.fillText(money(vs[0].price), pad, y); y += 96;
-      } else {
-        var cw = (W - pad * 2 - (cols - 1) * 24) / cols;
-        vs.forEach(function (v, i) {
-          var cx = pad + (i % cols) * (cw + 24), cy = y + Math.floor(i / cols) * 78;
-          x.fillStyle = 'rgba(255,255,255,.08)'; rrect(x, cx, cy, cw, 64, 16); x.fill();
-          x.textBaseline = 'middle';
-          x.font = '500 36px ' + F; x.fillStyle = '#cfe3da'; x.textAlign = 'left'; x.fillText(String(v.label), cx + 22, cy + 33);
-          x.font = '800 42px ' + F; x.fillStyle = '#ffd166'; x.textAlign = 'right'; x.fillText(money(v.price), cx + cw - 22, cy + 33);
-          x.textAlign = 'left';
-        });
-        y += rows * 78;
-      }
-      y += 30; x.textBaseline = 'top';
-      x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(pad, y - 14, W - pad * 2, 2);
-      x.font = '700 38px ' + F; x.fillStyle = '#ffffff'; x.fillText('Заказ в WhatsApp: ' + phoneText(), pad, y + 6); y += 64;
-      if (free) { x.font = '500 32px ' + F; x.fillStyle = '#cfe3da'; x.fillText('Бесплатная доставка от ' + money(free) + ' · ' + SITE_URL.replace(/^https:\/\/|\/$/g, ''), pad, y); }
+      x.fillStyle = '#1a1a1a'; x.textBaseline = 'middle';
+      var y = W + 40 + 27;
+      x.font = '700 40px ' + F;
+      tl.forEach(function (t) { spaced(x, t, (W - spacedW(x, t, 5)) / 2, y, 5); y += 54; });
+      y += 14 - 27;
+      x.font = '700 46px ' + F;
+      vs.forEach(function (v, i) {
+        var cy = y + i * rowH + rowH / 2;
+        if (i > 0 || tl.length) { x.fillStyle = '#e2e2e2'; x.fillRect(m, y + i * rowH, W - m * 2, 2); x.fillStyle = '#1a1a1a'; }
+        spaced(x, String(v.label).toUpperCase(), m, cy, sp);
+        spaced(x, promoPrice(v.price), W - m, cy, sp, true);
+      });
       return c;
     });
   }
   function promoText(list) {
     return list.map(function (p) {
       var vs = (p.variants || []).filter(function (v) { return v.price > 0; });
-      return '🎄 ' + p.title + '\n' + vs.map(function (v) { return (vs.length > 1 || !/^(набор|шт)$/i.test(v.label) ? v.label + ' — ' : '') + money(v.price); }).join('\n') + '\n' + siteLinkCf(p.id);
-    }).join('\n\n') + '\n\nБез предоплаты: заказываете — привожу — оплачиваете при получении. WhatsApp ' + phoneText();
+      return p.title + '\n' + vs.map(function (v) { return v.label + ' — ' + promoPrice(v.price).toLowerCase(); }).join('\n');
+    }).join('\n\n');
   }
-  function siteLinkCf(id) { return SITE_URL + '#/p/' + encodeURIComponent(id); }
 
   function showPromo(list) {
     var box = $('#promo'), allIds = list ? list.map(function (p) { return p.id; }) : null;
@@ -1706,7 +1679,7 @@
             '<div class="promo__acts">' + (canShare ? '<button class="btn btn--small" data-pr="share" data-k="' + k + '" type="button">Отправить</button>' : '') +
             '<a class="btn btn--small btn--ghost" href="' + f.url + '" download="' + esc(f.name) + '">Скачать</a></div></div>';
         }).join('') +
-        '<p class="muted">«Отправить» откроет выбор приложения — выберите WhatsApp и группу. Текст с ценами и ссылками можно вставить следом.</p>';
+        '<p class="muted">«Отправить» откроет выбор приложения — выберите WhatsApp и группу. «Копировать текст» — названия и цены текстом.</p>';
     }).catch(function (e) { out.innerHTML = '<p>Не получилось: ' + esc(e.message) + '</p>'; });
   }
   function sharePromo(list) {
