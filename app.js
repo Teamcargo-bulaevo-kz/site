@@ -131,7 +131,10 @@
 
   /* ================= сообщения в WhatsApp ================= */
 
+  function isChina(p) { return p && p.section === 'Из Китая'; }
   function orderText(p, v) {
+    if (isChina(p)) return 'Здравствуйте! Хочу заказать из Китая:\n' + 'Товар: ' + variantName(p, v) + '\n' + 'Код: ' + v.code + '\n' +
+      'Цена на сайте: ~' + priceText(v.price) + ' (с доставкой, ориентировочно)';
     return (p.inStock === false ? 'Здравствуйте! Подскажите, есть ли в наличии:' : 'Здравствуйте! Хочу заказать:') + '\n' +
       'Товар: ' + variantName(p, v) + '\n' +
       'Код: ' + v.code + '\n' +
@@ -330,6 +333,9 @@
     }
 
     var free = Number(config.freeDeliveryFrom) || 0;
+    if (isChina(p)) html += '<div class="block cn-pnote"><b>📦 Под заказ из Китая · ' + esc((config.china && config.china.days) || '2–3 недели') + '</b>' +
+      '<span>Цена ориентировочная, уже с доставкой до Булаево. Точную назову после подбора — могу найти другую модель, размер или под вашу технику.</span>' +
+      '<a href="#/china">Как работает заказ из Китая →</a></div>';
     if (F('info')) html += '<div class="block info-rows">' +
       '<div class="info-row"><span class="info-row__icon">🚚</span><div><b>Доставка в Булаево</b><span>' + esc(config.deliveryDays || '4–5') + ' дней после оплаты, о приезде сообщу в WhatsApp</span></div></div>' +
       '<div class="info-row"><span class="info-row__icon">💳</span><div><b>Оплата переводом</b><span>Реквизиты только лично в WhatsApp. На сайте карту вводить не нужно</span></div></div>' +

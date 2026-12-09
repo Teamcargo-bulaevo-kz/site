@@ -380,7 +380,7 @@
       var m = metaOf(p.id);
       if (isStale(p)) t.push({ g: 'price', i: i, text: 'цена проверена ' + ageText(p) });
       var noLink = !S.data.links[p.id], noCost = p.variants.some(function (v) { return !S.data.costs[v.code]; });
-      if (noLink || noCost) t.push({ g: 'kaspi', i: i, text: noLink && noCost ? 'нет ссылки и цены Kaspi' : noLink ? 'нет ссылки Kaspi' : 'не записана цена Kaspi' });
+      if (p.section !== 'Из Китая' && (noLink || noCost)) t.push({ g: 'kaspi', i: i, text: noLink && noCost ? 'нет ссылки и цены Kaspi' : noLink ? 'нет ссылки Kaspi' : 'не записана цена Kaspi' });
       if (isDemo(p)) t.push({ g: 'photo', i: i, text: 'нет настоящего фото' });
       if (p.inStock === false) t.push({ g: 'stock', i: i, text: 'нет в наличии — вернуть или удалить' });
       if (daysSince(m.rev || m.added) > REV_DAYS) t.push({ g: 'rev', i: i, text: m.rev ? 'ревизия ' + daysSince(m.rev) + ' дн. назад' : 'добавлен ' + daysSince(m.added) + ' дн. назад, ревизии не было' });
@@ -1086,12 +1086,16 @@
     p.images = (p.images || []).filter(function (s) { return !/\.svg$/i.test(s); }).concat(path).slice(0, 5);
     return path;
   }
-  // варианты: [{label, kaspiPrice?, price?}] → заменяем, коды и цены считаются сами
+  function chinaPerKg() { return Number(((S.config && S.config.china) || {}).perKg) || 0; }
+  // варианты: [{label, kaspiPrice?, price?, cnPrice?, kg?}] → заменяем, коды и цены считаются сами
   function applyVariants(p, list) {
     var old = clone(p);
     var oldBy = {}; p.variants.forEach(function (v) { oldBy[v.label] = v; });
     p.variants = list.filter(function (v) { return v && v.label; }).map(function (v) {
       var c = parseInt(v.kaspiPrice, 10) || 0, pr = parseInt(v.price, 10) || 0, was = oldBy[v.label];
+      // из Китая: цена товара на площадке + доставка по весу
+      var cn = parseInt(v.cnPrice, 10) || 0;
+      if (cn) { c = cn; pr = pr || cn + Math.ceil((parseFloat(v.kg) || 0) * chinaPerKg() / 100) * 100; }
       return { code: '', label: String(v.label).slice(0, 30), price: pr || (c ? withMarkup(c) : (was ? was.price : 0)), _cost: c, _was: was && S.data.costs[was.code] };
     });
     if (!p.variants.length) throw new Error('Нужен хотя бы один вариант');
@@ -1123,12 +1127,12 @@
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, title: { type: 'STRING' }, description: { type: 'STRING' }, section: { type: 'STRING' },
         inStock: { type: 'BOOLEAN' }, specs: SPECS_SCHEMA, kaspiUrl: { type: 'STRING' }, note: { type: 'STRING', description: 'заметка для владельца' } }, required: ['id'] } },
     { name: 'set_variants', description: 'Заменить размеры/варианты товара целиком. Цена клиенту считается из kaspiPrice с наценкой, если price не указан.',
-      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' } }, required: ['label'] } } }, required: ['id', 'variants'] } },
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cnPrice: { type: 'NUMBER', description: 'только для «Из Китая»: цена товара на площадке, ₸' }, kg: { type: 'NUMBER', description: 'только для «Из Китая»: вес, кг' } }, required: ['label'] } } }, required: ['id', 'variants'] } },
     { name: 'set_prices', description: 'Обновить цены по кодам вариантов. kaspiPrice — новая цена Kaspi (цена клиенту пересчитается с наценкой), или price — цена клиенту напрямую. same:true — цена Kaspi не изменилась, просто отметить проверку.',
       parameters: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, same: { type: 'BOOLEAN' } }, required: ['code'] } } }, required: ['items'] } },
     { name: 'add_product', description: 'Добавить новый товар. Фото берётся из изображений чата: photo.image — номер, photo.box_2d — рамка вокруг товара [ymin,xmin,ymax,xmax] 0–1000.',
       parameters: { type: 'OBJECT', properties: { title: { type: 'STRING' }, section: { type: 'STRING' }, description: { type: 'STRING' }, specs: SPECS_SCHEMA,
-        variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' } }, required: ['label'] } },
+        variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cnPrice: { type: 'NUMBER', description: 'только для «Из Китая»: цена товара на площадке, ₸' }, kg: { type: 'NUMBER', description: 'только для «Из Китая»: вес, кг' } }, required: ['label'] } },
         kaspiUrl: { type: 'STRING' }, note: { type: 'STRING' },
         photo: { type: 'OBJECT', properties: { image: { type: 'INTEGER' }, box_2d: { type: 'ARRAY', items: { type: 'NUMBER' } } } } }, required: ['title', 'section', 'variants'] } },
     { name: 'add_photo', description: 'Добавить фото товару из изображения чата (рамка вокруг товара 0–1000). main:true — сделать главным. replace:true — убрать старые фото.',
@@ -1219,7 +1223,7 @@
       S.data.meta[p.id] = { added: today(), rev: today() };
       if (a.note) S.data.meta[p.id].note = String(a.note);
       S.config.pricesUpdatedAt = today();
-      return { ok: true, id: p.id, siteUrl: siteLink(p.id), log: 'Добавлен ' + p.id + ' «' + p.title + '»' + (a.kaspiUrl ? '' : ' (без ссылки Kaspi)') };
+      return { ok: true, id: p.id, siteUrl: siteLink(p.id), log: 'Добавлен ' + p.id + ' «' + p.title + '»' + (a.kaspiUrl || sec === 'Из Китая' ? '' : ' (без ссылки Kaspi)') };
     },
     add_photo: function (a) {
       var i = findP(a.id), p = S.products[i];
@@ -1312,6 +1316,8 @@
       '- Клиент выбирает товар на сайте и пишет в WhatsApp. Предоплату не берём. Порядок: заявка → подтвердить цену на Kaspi → выждать день (вдруг клиент передумает) → выкупить на Kaspi → товар пришёл → отдать клиенту, получить деньги.',
       '- Статусы заказа: new (новый) → ordered (заказан на Kaspi) → arrived (пришёл) → done (отдан) или cancelled (отменён).',
       '- Сейчас сезон Нового года: ёлки, гирлянды, игрушки, подарки. На Kaspi бесплатная доставка от 5 000 ₸.',
+      '- Второе направление — «Подберу и закажу из Китая» (Pinduoduo и т.п.): запчасти, инструмент, техника; дорогое и тяжёлое, мелочь до 5 000 ₸ не берём. Клиент платит цену товара сразу (100%, оформляем вместе), доставку до Булаево ' + chinaPerKg() + ' ₸/кг — при получении. Срок 2–3 недели.',
+      '- Категория «Из Китая» — витрина примеров. Для её товаров передавай в variants cnPrice (цена товара на площадке, как на скриншоте) и kg (вес; если не виден — оцени по похожим товарам и скажи владельцу, что вес примерный). Цена клиенту = cnPrice + доставка по весу, считается сама. Про НДС клиенту не пишем.',
       '',
       'ЧТО ТЫ УМЕЕШЬ',
       '- Каталог: смотреть, добавлять (в т.ч. по скриншотам Kaspi), менять, удалять товары; размеры и цены; фото из скриншотов; наличие; заметки; ревизия; баннеры, «О продавце», категории, наценка.',
