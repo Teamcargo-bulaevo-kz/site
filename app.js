@@ -416,6 +416,63 @@
     return { html: html, title: 'Корзина', search: false, tab: 'cart' };
   }
 
+  /* ================= заказ из Китая ================= */
+
+  // цена товара (₸) → НДС → услуга по сумме → итог, округление вверх до 100 ₸
+  function chinaQuote(goods) {
+    var c = config.china || {}, up = function (n) { return Math.ceil(n / 100) * 100; };
+    var vat = goods * (Number(c.vat) || 0) / 100, base = goods + vat;
+    var tier = null;
+    (c.fees || []).forEach(function (f) { if (base >= f.from) tier = f; });
+    if (base < (Number(c.minOrder) || 0)) return { base: base, vat: vat, small: true };
+    if (!tier || tier.pct == null) return { base: base, vat: vat, deal: true };
+    var fee = up(base * tier.pct / 100);
+    return { base: base, vat: vat, pct: tier.pct, fee: fee, total: up(base + fee) };
+  }
+  function money(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸'; }
+
+  function viewChina() {
+    var c = config.china, fees = c.fees || [];
+    var feeRows = fees.map(function (f, i) {
+      var next = fees[i + 1];
+      return '<div class="cn-fee"><span>' + (next ? 'от ' + money(f.from) + ' до ' + money(next.from) : 'от ' + money(f.from)) + '</span><b>' + (f.pct == null ? 'договоримся' : f.pct + '%') + '</b></div>';
+    }).join('');
+    var html = '<div class="wrap cn">' +
+      '<div class="banner banner--4 cn-hero"><span class="banner__emoji" aria-hidden="true">📦</span><div class="banner__title">Закажу из Китая</div>' +
+        '<div class="banner__text">Дешевле, чем в магазинах. Оформлю, оплачу и привезу в Булаево — вам не нужны карта, адрес и китайские приложения.</div></div>' +
+      '<section class="section"><h2 class="section__title">Что заказываю</h2><div class="cn-chips">' +
+        (c.categories || []).map(function (t) { return '<span class="cn-chip">' + esc(t) + '</span>'; }).join('') + '</div>' +
+        (c.not ? '<p class="cn-note">' + esc(c.not) + '</p>' : '') + '</section>' +
+      '<section class="section"><h2 class="section__title">Как это работает</h2><div class="info-rows cn-card">' +
+        [['🔗', 'Пришлите ссылку или фото', 'Или просто опишите, что нужно: деталь, модель, размер.'],
+         ['🔎', 'Подберу лучший вариант', 'Проверю продавца и отзывы, назову итоговую цену в тенге.'],
+         ['🧾', 'Оформлю и оплачу сам', 'Адрес, оплата, отслеживание — всё на мне.'],
+         ['🚚', 'Привезу в Булаево', 'Срок обычно ' + esc(c.days || '2–4 недели') + '. Если что-то не так — разбираюсь с продавцом я.']].map(function (r) {
+          return '<div class="info-row"><span class="info-row__icon">' + r[0] + '</span><div><b>' + r[1] + '</b><span>' + r[2] + '</span></div></div>';
+        }).join('') + '</div></section>' +
+      '<section class="section"><h2 class="section__title">Сколько стоит</h2><div class="cn-card">' +
+        '<p class="cn-note" style="margin-top:0">Цена товара + НДС ' + (c.vat || 0) + '% (берёт таможня/площадка) + моя услуга. Доставка из Китая бесплатная.' +
+        (c.minOrder ? ' Заказ от ' + money(c.minOrder) + '.' : '') + '</p>' + feeRows +
+        '<label class="cn-field"><span>Цена товара на сайте, ₸</span><input id="cn-price" type="number" inputmode="numeric" placeholder="Например, 7000"></label>' +
+        '<div class="cn-out" id="cn-out">Впишите цену — посчитаю итог</div></div></section>' +
+      '<section class="section"><h2 class="section__title">Оставить заявку</h2><div class="cn-card">' +
+        '<label class="cn-field"><span>Что нужно (ссылка или описание)</span><textarea id="cn-what" rows="3" placeholder="Например: ремкомплект суппорта для Лада Приора или ссылка"></textarea></label>' +
+        '<label class="cn-field"><span>Количество</span><input id="cn-qty" type="number" inputmode="numeric" value="1" min="1"></label>' +
+        '<button class="btn btn--primary btn--block" type="button" data-action="china-send">' + ICON.wa + 'Отправить в WhatsApp</button>' +
+        '<p class="cn-note">Фото можно прислать следом в чате.</p></div></section>' +
+      '</div>';
+    return { html: html, title: 'Заказ из Китая', search: false };
+  }
+  function chinaCalc() {
+    var v = parseFloat(($('#cn-price') || {}).value), out = $('#cn-out');
+    if (!out) return;
+    if (!(v > 0)) { out.innerHTML = 'Впишите цену — посчитаю итог'; return; }
+    var q = chinaQuote(v);
+    if (q.small) { out.innerHTML = 'С НДС ' + money(q.base) + '. Заказ от ' + money(config.china.minOrder) + ' — добавьте ещё что-нибудь или напишите мне.'; return; }
+    if (q.deal) { out.innerHTML = 'С НДС ' + money(q.base) + '. Для дорогих заказов условия обсудим — напишите мне.'; return; }
+    out.innerHTML = 'Товар ' + money(v) + ' + НДС ' + money(q.vat) + ' + услуга ' + q.pct + '% (' + money(q.fee) + ')<b>Итого: ' + money(q.total) + '</b>';
+  }
+
   function viewNotFound() {
     return { html: '<div class="wrap">' + emptyHtml('🤷', 'Такой страницы или товара нет. Возможно, товар убрали из каталога.', 'На главную', '#/') + '</div>', title: 'Не найдено', search: false };
   }
@@ -451,6 +508,7 @@
     else if (seg === 'p') v = viewProduct(arg);
     else if (seg === 'fav' && F('favorites')) v = viewFav();
     else if (seg === 'cart') v = viewCart();
+    else if (seg === 'china' && config.china && config.china.enabled) v = viewChina();
     else v = viewNotFound();
 
     $('#view').innerHTML = v.html;
@@ -516,6 +574,7 @@
     $('#search-form').addEventListener('submit', function (e) { e.preventDefault(); clearTimeout(t); doSearch(/^#\/search/.test(location.hash)); input.blur(); });
     clear.addEventListener('click', function () { input.value = ''; doSearch(true); input.focus(); });
 
+    document.addEventListener('input', function (e) { if (e.target.id === 'cn-price') chinaCalc(); });
     document.addEventListener('click', function (e) {
       var el = e.target;
       while (el && el.nodeType === 1 && !el.getAttribute('data-action')) el = el.parentNode;
@@ -527,6 +586,12 @@
       else if (a === 'variant') { p = findProduct(id); selected[id] = Number(el.getAttribute('data-i')); updateProductVariant(p); }
       else if (a === 'add') { p = findProduct(id); addToCart(variantOf(p).code); toast('Добавлено в корзину'); }
       else if (a === 'sort') { sortMode = el.getAttribute('data-mode'); route(); }
+      else if (a === 'china-send') {
+        var what = ($('#cn-what').value || '').trim(), qty = parseInt($('#cn-qty').value, 10) || 1;
+        if (!what) { toast('Напишите, что нужно, или вставьте ссылку'); $('#cn-what').focus(); return; }
+        if (!OWNER) hit({ e: 'order', id: 'Китай' });
+        window.open(waUrl('Здравствуйте! Хочу заказать из Китая:\n' + what + '\nКоличество: ' + qty), '_blank');
+      }
       else if (a === 'tab') {
         var name = el.getAttribute('data-tab');
         $all('.tabs button').forEach(function (b) { b.setAttribute('aria-selected', String(b === el)); });

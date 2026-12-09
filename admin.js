@@ -2252,6 +2252,17 @@
       var pr = withMarkup(c);
       out.innerHTML = 'Клиенту: <b>' + money(pr) + '</b><span>ваша наценка ' + money(pr - c) + '</span>';
     }
+    function chinaCalcAdm() {
+      var v = parseFloat($('#q-cn').value), out = $('#q-cn-out'), cfg = (S.config && S.config.china) || {};
+      if (!(v > 0)) { out.innerHTML = 'Цена товара на площадке, ₸ — посчитаю НДС, услугу и итог'; return; }
+      var up = function (n) { return Math.ceil(n / 100) * 100; }, vat = v * (Number(cfg.vat) || 0) / 100, base = v + vat, tier = null;
+      (cfg.fees || []).forEach(function (f) { if (base >= f.from) tier = f; });
+      if (base < (Number(cfg.minOrder) || 0)) { out.innerHTML = 'С НДС ' + money(base) + ' — меньше минимального заказа ' + money(cfg.minOrder); return; }
+      if (!tier || tier.pct == null) { out.innerHTML = 'С НДС ' + money(base) + ' — дорогой заказ, условия договорные'; return; }
+      var fee = up(base * tier.pct / 100);
+      out.innerHTML = 'Клиенту: <b>' + money(up(base + fee)) + '</b><span>НДС ' + money(vat) + ' · ваша услуга ' + tier.pct + '% = ' + money(fee) + '</span>';
+    }
+    if ($('#q-cn')) { $('#q-cn').addEventListener('input', chinaCalcAdm); chinaCalcAdm(); }
     $('#q-markup').value = markup();
     $('#q-cost').addEventListener('input', quickCalc);
     $('#q-markup').addEventListener('input', function () {

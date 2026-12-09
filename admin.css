@@ -239,3 +239,4 @@ code { background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .promo__acts .btn { flex: 1; text-decoration: none; text-align: center; }
 .promo__card { margin: 12px 0; }
 .promo__card img { width: 100%; border-radius: 12px; display: block; }
+.calc-box__sub { display: block; margin: 12px 0 6px; }

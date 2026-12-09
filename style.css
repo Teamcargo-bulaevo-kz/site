@@ -282,3 +282,20 @@ svg { fill: currentColor; }
   .cat__icon { width: 56px; height: 56px; font-size: 26px; }
   .logo { font-size: 17px; }
 }
+
+/* заказ из Китая */
+.cn-hero { margin-top: 14px; min-height: 130px; }
+.cn-hero .banner__text { max-width: 78%; }
+.cn-card { background: var(--surface); border-radius: var(--radius); padding: 12px 14px; }
+.cn-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.cn-chip { background: var(--surface); border-radius: 999px; padding: 8px 12px; font-size: 14px; }
+.cn-note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+.cn-fee { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.cn-field { display: block; margin-top: 12px; }
+.cn-field span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.cn-field textarea { width: 100%; resize: vertical; }
+.cn-out { margin-top: 10px; background: var(--surface-2); border-radius: 12px; padding: 12px; font-size: 14px; color: var(--muted); }
+.cn-out b { display: block; color: var(--text); font-size: 20px; margin-top: 4px; }
+.cn .btn--block { margin-top: 14px; }
+.cn-field input, .cn-field textarea { width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
+.cn-field input:focus, .cn-field textarea:focus { outline: none; border-color: var(--accent); }
