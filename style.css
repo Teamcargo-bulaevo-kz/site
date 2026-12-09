@@ -299,3 +299,4 @@ svg { fill: currentColor; }
 .cn .btn--block { margin-top: 14px; }
 .cn-field input, .cn-field textarea { width: 100%; padding: 10px 12px; border: 1px solid transparent; border-radius: 12px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
 .cn-field input:focus, .cn-field textarea:focus { outline: none; border-color: var(--accent); }
+.cn-g { font-size: 14px !important; color: var(--text) !important; }

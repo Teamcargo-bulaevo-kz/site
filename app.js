@@ -418,16 +418,28 @@
 
   /* ================= заказ из Китая ================= */
 
-  // цена товара (₸) → НДС → услуга по сумме → итог, округление вверх до 100 ₸
+  // цена товара (₸) → НДС → услуга по ступеням → итог, округление вверх до 100 ₸.
+  // Ступень: fixed — фикс. сумма, pct — процент (от всей суммы или только сверх over), deal — договорная.
+  function chinaFee(base) {
+    var tier = null;
+    ((config.china || {}).fees || []).forEach(function (f) { if (base >= f.from) tier = f; });
+    if (!tier || tier.deal) return null;
+    return (Number(tier.fixed) || 0) + (tier.pct ? (base - (Number(tier.over) || 0)) * tier.pct / 100 : 0);
+  }
+  function chinaDealFrom() { var d = ((config.china || {}).fees || []).filter(function (f) { return f.deal; })[0]; return d ? d.from : 0; }
+  function chinaFeeLabel(f) {
+    if (f.deal) return 'договоримся';
+    if (f.fixed && f.pct) return money(f.fixed) + ' + ' + f.pct + '% сверх ' + money(f.over || 0);
+    return f.pct ? f.pct + '%' : money(f.fixed || 0);
+  }
   function chinaQuote(goods) {
     var c = config.china || {}, up = function (n) { return Math.ceil(n / 100) * 100; };
     var vat = goods * (Number(c.vat) || 0) / 100, base = goods + vat;
-    var tier = null;
-    (c.fees || []).forEach(function (f) { if (base >= f.from) tier = f; });
     if (base < (Number(c.minOrder) || 0)) return { base: base, vat: vat, small: true };
-    if (!tier || tier.pct == null) return { base: base, vat: vat, deal: true };
-    var fee = up(base * tier.pct / 100);
-    return { base: base, vat: vat, pct: tier.pct, fee: fee, total: up(base + fee) };
+    var fee = chinaFee(base);
+    if (fee == null) return { base: base, vat: vat, deal: true };
+    fee = up(fee);
+    return { base: base, vat: vat, fee: fee, total: up(base + fee) };
   }
   function money(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸'; }
 
@@ -435,7 +447,7 @@
     var c = config.china, fees = c.fees || [];
     var feeRows = fees.map(function (f, i) {
       var next = fees[i + 1];
-      return '<div class="cn-fee"><span>' + (next ? 'от ' + money(f.from) + ' до ' + money(next.from) : 'от ' + money(f.from)) + '</span><b>' + (f.pct == null ? 'договоримся' : f.pct + '%') + '</b></div>';
+      return '<div class="cn-fee"><span>' + (next ? (f.from ? 'от ' + money(f.from) + ' ' : '') + 'до ' + money(next.from) : 'от ' + money(f.from)) + '</span><b>' + chinaFeeLabel(f) + '</b></div>';
     }).join('');
     var html = '<div class="wrap cn">' +
       '<div class="banner banner--4 cn-hero"><span class="banner__emoji" aria-hidden="true">📦</span><div class="banner__title">Закажу из Китая</div>' +
@@ -451,10 +463,12 @@
           return '<div class="info-row"><span class="info-row__icon">' + r[0] + '</span><div><b>' + r[1] + '</b><span>' + r[2] + '</span></div></div>';
         }).join('') + '</div></section>' +
       '<section class="section"><h2 class="section__title">Сколько стоит</h2><div class="cn-card">' +
-        '<p class="cn-note" style="margin-top:0">Цена товара + НДС ' + (c.vat || 0) + '% (берёт таможня/площадка) + моя услуга. Доставка из Китая бесплатная.' +
+        '<p class="cn-note" style="margin-top:0">Цена товара + НДС ' + (c.vat || 0) + '% (берёт таможня/площадка) + моя услуга. Доставка из Китая бесплатная. Услуга считается от суммы с НДС:' +
         (c.minOrder ? ' Заказ от ' + money(c.minOrder) + '.' : '') + '</p>' + feeRows +
         '<label class="cn-field"><span>Цена товара на сайте, ₸</span><input id="cn-price" type="number" inputmode="numeric" placeholder="Например, 7000"></label>' +
         '<div class="cn-out" id="cn-out">Впишите цену — посчитаю итог</div></div></section>' +
+      ((c.guarantees || []).length ? '<section class="section"><h2 class="section__title">Оплата и гарантии</h2><div class="info-rows cn-card">' +
+        c.guarantees.map(function (t, i) { return '<div class="info-row"><span class="info-row__icon">' + ['💳', '📸', '📍', '↩️', '✅'][i % 5] + '</span><div><span class="cn-g">' + esc(t) + '</span></div></div>'; }).join('') + '</div></section>' : '') +
       '<section class="section"><h2 class="section__title">Оставить заявку</h2><div class="cn-card">' +
         '<label class="cn-field"><span>Что нужно (ссылка или описание)</span><textarea id="cn-what" rows="3" placeholder="Например: ремкомплект суппорта для Лада Приора или ссылка"></textarea></label>' +
         '<label class="cn-field"><span>Количество</span><input id="cn-qty" type="number" inputmode="numeric" value="1" min="1"></label>' +
@@ -469,8 +483,8 @@
     if (!(v > 0)) { out.innerHTML = 'Впишите цену — посчитаю итог'; return; }
     var q = chinaQuote(v);
     if (q.small) { out.innerHTML = 'С НДС ' + money(q.base) + '. Заказ от ' + money(config.china.minOrder) + ' — добавьте ещё что-нибудь или напишите мне.'; return; }
-    if (q.deal) { out.innerHTML = 'С НДС ' + money(q.base) + '. Для дорогих заказов условия обсудим — напишите мне.'; return; }
-    out.innerHTML = 'Товар ' + money(v) + ' + НДС ' + money(q.vat) + ' + услуга ' + q.pct + '% (' + money(q.fee) + ')<b>Итого: ' + money(q.total) + '</b>';
+    if (q.deal) { out.innerHTML = 'С НДС ' + money(q.base) + '. Для заказов от ' + money(chinaDealFrom()) + ' условия обсудим — напишите мне.'; return; }
+    out.innerHTML = 'Товар ' + money(v) + ' + НДС ' + money(q.vat) + ' + услуга ' + money(q.fee) + '<b>Итого: ' + money(q.total) + '</b>';
   }
 
   function viewNotFound() {
