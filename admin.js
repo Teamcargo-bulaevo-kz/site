@@ -2253,16 +2253,14 @@
       out.innerHTML = 'Клиенту: <b>' + money(pr) + '</b><span>ваша наценка ' + money(pr - c) + '</span>';
     }
     function chinaCalcAdm() {
-      var v = parseFloat($('#q-cn').value), out = $('#q-cn-out'), cfg = (S.config && S.config.china) || {};
-      if (!(v > 0)) { out.innerHTML = 'Цена товара на площадке, ₸ — посчитаю НДС, услугу и итог'; return; }
-      var up = function (n) { return Math.ceil(n / 100) * 100; }, vat = v * (Number(cfg.vat) || 0) / 100, base = v + vat, tier = null;
-      (cfg.fees || []).forEach(function (f) { if (base >= f.from) tier = f; });
-      if (base < (Number(cfg.minOrder) || 0)) { out.innerHTML = 'С НДС ' + money(base) + ' — меньше минимального заказа ' + money(cfg.minOrder); return; }
-      if (!tier || tier.deal) { out.innerHTML = 'С НДС ' + money(base) + ' — дорогой заказ, условия договорные'; return; }
-      var fee = up((Number(tier.fixed) || 0) + (tier.pct ? (base - (Number(tier.over) || 0)) * tier.pct / 100 : 0));
-      out.innerHTML = 'Клиенту: <b>' + money(up(base + fee)) + '</b><span>НДС ' + money(vat) + ' · ваша услуга ' + money(fee) + '</span>';
+      var cfg = (S.config && S.config.china) || {}, out = $('#q-cn-out');
+      var v = parseFloat($('#q-cn').value), kg = parseFloat(String($('#q-cn-kg').value).replace(',', '.'));
+      if (!(v > 0)) { out.innerHTML = 'Цена товара на площадке и вес — посчитаю, что брать'; return; }
+      var del = Math.ceil((kg > 0 ? kg : 0) * (Number(cfg.perKg) || 0) / 100) * 100;
+      out.innerHTML = (v < (Number(cfg.minOrder) || 0) ? '⚠ меньше минимального заказа ' + money(cfg.minOrder) + '<br>' : '') +
+        'Сейчас: <b>' + money(v) + '</b><span>' + (kg > 0 ? 'при получении ' + money(del) + ' (ваш доход) · всего ' + money(v + del) : 'впишите вес — посчитаю доставку') + '</span>';
     }
-    if ($('#q-cn')) { $('#q-cn').addEventListener('input', chinaCalcAdm); chinaCalcAdm(); }
+    if ($('#q-cn')) { $('#q-cn').addEventListener('input', chinaCalcAdm); $('#q-cn-kg').addEventListener('input', chinaCalcAdm); chinaCalcAdm(); }
     $('#q-markup').value = markup();
     $('#q-cost').addEventListener('input', quickCalc);
     $('#q-markup').addEventListener('input', function () {
