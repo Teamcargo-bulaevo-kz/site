@@ -380,7 +380,7 @@
       var m = metaOf(p.id);
       if (isStale(p)) t.push({ g: 'price', i: i, text: 'цена проверена ' + ageText(p) });
       var noLink = !S.data.links[p.id], noCost = p.variants.some(function (v) { return !S.data.costs[v.code]; });
-      if (p.section !== 'Из Китая' && (noLink || noCost)) t.push({ g: 'kaspi', i: i, text: noLink && noCost ? 'нет ссылки и цены Kaspi' : noLink ? 'нет ссылки Kaspi' : 'не записана цена Kaspi' });
+      if (!isOrderSec(p.section) && (noLink || noCost)) t.push({ g: 'kaspi', i: i, text: noLink && noCost ? 'нет ссылки и цены Kaspi' : noLink ? 'нет ссылки Kaspi' : 'не записана цена Kaspi' });
       if (isDemo(p)) t.push({ g: 'photo', i: i, text: 'нет настоящего фото' });
       if (p.inStock === false) t.push({ g: 'stock', i: i, text: 'нет в наличии — вернуть или удалить' });
       if (daysSince(m.rev || m.added) > REV_DAYS) t.push({ g: 'rev', i: i, text: m.rev ? 'ревизия ' + daysSince(m.rev) + ' дн. назад' : 'добавлен ' + daysSince(m.added) + ' дн. назад, ревизии не было' });
@@ -1086,16 +1086,22 @@
     p.images = (p.images || []).filter(function (s) { return !/\.svg$/i.test(s); }).concat(path).slice(0, 5);
     return path;
   }
-  function chinaPerKg() { return Number(((S.config && S.config.china) || {}).perKg) || 0; }
-  // варианты: [{label, kaspiPrice?, price?, cnPrice?, kg?}] → заменяем, коды и цены считаются сами
+  function svcCfg() { return (S.config && S.config.china) || {}; }
+  function isOrderSec(name) { return !!name && name === svcCfg().section; }
+  // услуга «подберу и закажу»: pct% (не меньше minFee), с суммы сверх bigFrom — bigPct%; итог вверх до 100 ₸
+  function svcTotal(price) {
+    var c = svcCfg(), fee = Math.max(Number(c.minFee) || 0, Math.min(price, Number(c.bigFrom) || Infinity) * (Number(c.pct) || 0) / 100 + Math.max(0, price - (Number(c.bigFrom) || Infinity)) * (Number(c.bigPct) || 0) / 100);
+    return Math.ceil((price + fee) / 100) * 100;
+  }
+  // варианты: [{label, kaspiPrice?, price?, cnPrice?}] → заменяем, коды и цены считаются сами
   function applyVariants(p, list) {
     var old = clone(p);
     var oldBy = {}; p.variants.forEach(function (v) { oldBy[v.label] = v; });
     p.variants = list.filter(function (v) { return v && v.label; }).map(function (v) {
       var c = parseInt(v.kaspiPrice, 10) || 0, pr = parseInt(v.price, 10) || 0, was = oldBy[v.label];
-      // из Китая: цена товара на площадке + доставка по весу
+      // «Под заказ»: цена на площадке + услуга
       var cn = parseInt(v.cnPrice, 10) || 0;
-      if (cn) { c = cn; pr = pr || cn + Math.ceil((parseFloat(v.kg) || 0) * chinaPerKg() / 100) * 100; }
+      if (cn) { c = cn; pr = pr || svcTotal(cn); }
       return { code: '', label: String(v.label).slice(0, 30), price: pr || (c ? withMarkup(c) : (was ? was.price : 0)), _cost: c, _was: was && S.data.costs[was.code] };
     });
     if (!p.variants.length) throw new Error('Нужен хотя бы один вариант');
@@ -1127,12 +1133,12 @@
       parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, title: { type: 'STRING' }, description: { type: 'STRING' }, section: { type: 'STRING' },
         inStock: { type: 'BOOLEAN' }, specs: SPECS_SCHEMA, kaspiUrl: { type: 'STRING' }, note: { type: 'STRING', description: 'заметка для владельца' } }, required: ['id'] } },
     { name: 'set_variants', description: 'Заменить размеры/варианты товара целиком. Цена клиенту считается из kaspiPrice с наценкой, если price не указан.',
-      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cnPrice: { type: 'NUMBER', description: 'только для «Из Китая»: цена товара на площадке, ₸' }, kg: { type: 'NUMBER', description: 'только для «Из Китая»: вес, кг' } }, required: ['label'] } } }, required: ['id', 'variants'] } },
+      parameters: { type: 'OBJECT', properties: { id: { type: 'STRING' }, variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cnPrice: { type: 'NUMBER', description: 'только для категории «Под заказ»: цена товара на площадке (Kaspi, WB, Ozon, Pinduoduo), ₸' } }, required: ['label'] } } }, required: ['id', 'variants'] } },
     { name: 'set_prices', description: 'Обновить цены по кодам вариантов. kaspiPrice — новая цена Kaspi (цена клиенту пересчитается с наценкой), или price — цена клиенту напрямую. same:true — цена Kaspi не изменилась, просто отметить проверку.',
       parameters: { type: 'OBJECT', properties: { items: { type: 'ARRAY', items: { type: 'OBJECT', properties: { code: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, same: { type: 'BOOLEAN' } }, required: ['code'] } } }, required: ['items'] } },
     { name: 'add_product', description: 'Добавить новый товар. Фото берётся из изображений чата: photo.image — номер, photo.box_2d — рамка вокруг товара [ymin,xmin,ymax,xmax] 0–1000.',
       parameters: { type: 'OBJECT', properties: { title: { type: 'STRING' }, section: { type: 'STRING' }, description: { type: 'STRING' }, specs: SPECS_SCHEMA,
-        variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cnPrice: { type: 'NUMBER', description: 'только для «Из Китая»: цена товара на площадке, ₸' }, kg: { type: 'NUMBER', description: 'только для «Из Китая»: вес, кг' } }, required: ['label'] } },
+        variants: { type: 'ARRAY', items: { type: 'OBJECT', properties: { label: { type: 'STRING' }, kaspiPrice: { type: 'NUMBER' }, price: { type: 'NUMBER' }, cnPrice: { type: 'NUMBER', description: 'только для категории «Под заказ»: цена товара на площадке (Kaspi, WB, Ozon, Pinduoduo), ₸' } }, required: ['label'] } },
         kaspiUrl: { type: 'STRING' }, note: { type: 'STRING' },
         photo: { type: 'OBJECT', properties: { image: { type: 'INTEGER' }, box_2d: { type: 'ARRAY', items: { type: 'NUMBER' } } } } }, required: ['title', 'section', 'variants'] } },
     { name: 'add_photo', description: 'Добавить фото товару из изображения чата (рамка вокруг товара 0–1000). main:true — сделать главным. replace:true — убрать старые фото.',
@@ -1223,7 +1229,7 @@
       S.data.meta[p.id] = { added: today(), rev: today() };
       if (a.note) S.data.meta[p.id].note = String(a.note);
       S.config.pricesUpdatedAt = today();
-      return { ok: true, id: p.id, siteUrl: siteLink(p.id), log: 'Добавлен ' + p.id + ' «' + p.title + '»' + (a.kaspiUrl || sec === 'Из Китая' ? '' : ' (без ссылки Kaspi)') };
+      return { ok: true, id: p.id, siteUrl: siteLink(p.id), log: 'Добавлен ' + p.id + ' «' + p.title + '»' + (a.kaspiUrl || isOrderSec(sec) ? '' : ' (без ссылки Kaspi)') };
     },
     add_photo: function (a) {
       var i = findP(a.id), p = S.products[i];
@@ -1316,8 +1322,8 @@
       '- Клиент выбирает товар на сайте и пишет в WhatsApp. Предоплату не берём. Порядок: заявка → подтвердить цену на Kaspi → выждать день (вдруг клиент передумает) → выкупить на Kaspi → товар пришёл → отдать клиенту, получить деньги.',
       '- Статусы заказа: new (новый) → ordered (заказан на Kaspi) → arrived (пришёл) → done (отдан) или cancelled (отменён).',
       '- Сейчас сезон Нового года: ёлки, гирлянды, игрушки, подарки. На Kaspi бесплатная доставка от 5 000 ₸.',
-      '- Второе направление — «Подберу и закажу из Китая» (Pinduoduo и т.п.): запчасти, инструмент, техника; дорогое и тяжёлое, мелочь до 5 000 ₸ не берём. Клиент платит цену товара сразу (100%, оформляем вместе), доставку до Булаево ' + chinaPerKg() + ' ₸/кг — при получении. Срок 2–3 недели.',
-      '- Категория «Из Китая» — витрина примеров. Для её товаров передавай в variants cnPrice (цена товара на площадке, как на скриншоте) и kg (вес; если не виден — оцени по похожим товарам и скажи владельцу, что вес примерный). Цена клиенту = cnPrice + доставка по весу, считается сама. Про НДС клиенту не пишем.',
+      '- Второе направление — «Подберу и закажу выгодно»: ищем товар на Kaspi, Wildberries, Ozon и в Китае (Pinduoduo), где дешевле и надёжнее. Запчасти, инструмент, техника; одежду и мелочи до ' + (svcCfg().minOrder || 5000) + ' ₸ не берём. Клиент платит 100% сразу (оформляем вместе): цена товара + услуга ' + (svcCfg().pct || 15) + '% (минимум ' + (svcCfg().minFee || 1000) + ' ₸), с суммы сверх ' + (svcCfg().bigFrom || 50000) + ' ₸ — ' + (svcCfg().bigPct || 10) + '% (считается само). Про НДС клиенту не пишем — он входит в цену товара.',
+      '- Категория «' + (svcCfg().section || 'Под заказ') + '» — витрина примеров. Для её товаров передавай в variants cnPrice (цена товара на площадке, как на скриншоте); цена клиенту с услугой считается сама.',
       '',
       'ЧТО ТЫ УМЕЕШЬ',
       '- Каталог: смотреть, добавлять (в т.ч. по скриншотам Kaspi), менять, удалять товары; размеры и цены; фото из скриншотов; наличие; заметки; ревизия; баннеры, «О продавце», категории, наценка.',
@@ -2259,14 +2265,13 @@
       out.innerHTML = 'Клиенту: <b>' + money(pr) + '</b><span>ваша наценка ' + money(pr - c) + '</span>';
     }
     function chinaCalcAdm() {
-      var cfg = (S.config && S.config.china) || {}, out = $('#q-cn-out');
-      var v = parseFloat($('#q-cn').value), kg = parseFloat(String($('#q-cn-kg').value).replace(',', '.'));
-      if (!(v > 0)) { out.innerHTML = 'Цена товара на площадке и вес — посчитаю, что брать'; return; }
-      var del = Math.ceil((kg > 0 ? kg : 0) * (Number(cfg.perKg) || 0) / 100) * 100;
+      var cfg = svcCfg(), out = $('#q-cn-out'), v = parseFloat($('#q-cn').value);
+      if (!(v > 0)) { out.innerHTML = 'Цена товара на площадке — посчитаю итог с услугой'; return; }
+      var t = svcTotal(v);
       out.innerHTML = (v < (Number(cfg.minOrder) || 0) ? '⚠ меньше минимального заказа ' + money(cfg.minOrder) + '<br>' : '') +
-        'Сейчас: <b>' + money(v) + '</b><span>' + (kg > 0 ? 'при получении ' + money(del) + ' (ваш доход) · всего ' + money(v + del) : 'впишите вес — посчитаю доставку') + '</span>';
+        'Клиенту: <b>' + money(t) + '</b><span>ваша услуга ' + money(t - v) + '</span>';
     }
-    if ($('#q-cn')) { $('#q-cn').addEventListener('input', chinaCalcAdm); $('#q-cn-kg').addEventListener('input', chinaCalcAdm); chinaCalcAdm(); }
+    if ($('#q-cn')) { $('#q-cn').addEventListener('input', chinaCalcAdm); chinaCalcAdm(); }
     $('#q-markup').value = markup();
     $('#q-cost').addEventListener('input', quickCalc);
     $('#q-markup').addEventListener('input', function () {

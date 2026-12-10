@@ -131,10 +131,10 @@
 
   /* ================= сообщения в WhatsApp ================= */
 
-  function isChina(p) { return p && p.section === 'Из Китая'; }
+  function isChina(p) { return p && config.china && p.section === config.china.section; }
   function orderText(p, v) {
-    if (isChina(p)) return 'Здравствуйте! Хочу заказать из Китая:\n' + 'Товар: ' + variantName(p, v) + '\n' + 'Код: ' + v.code + '\n' +
-      'Цена на сайте: ~' + priceText(v.price) + ' (с доставкой, ориентировочно)';
+    if (isChina(p)) return 'Здравствуйте! Хочу заказать (подбор и заказ):\n' + 'Товар: ' + variantName(p, v) + '\n' + 'Код: ' + v.code + '\n' +
+      'Цена на сайте: ~' + priceText(v.price) + ' (ориентировочно)';
     return (p.inStock === false ? 'Здравствуйте! Подскажите, есть ли в наличии:' : 'Здравствуйте! Хочу заказать:') + '\n' +
       'Товар: ' + variantName(p, v) + '\n' +
       'Код: ' + v.code + '\n' +
@@ -333,9 +333,9 @@
     }
 
     var free = Number(config.freeDeliveryFrom) || 0;
-    if (isChina(p)) html += '<div class="block cn-pnote"><b>📦 Под заказ из Китая · ' + esc((config.china && config.china.days) || '2–3 недели') + '</b>' +
-      '<span>Цена ориентировочная, уже с доставкой до Булаево. Точную назову после подбора — могу найти другую модель, размер или под вашу технику.</span>' +
-      '<a href="#/china">Как работает заказ из Китая →</a></div>';
+    if (isChina(p)) html += '<div class="block cn-pnote"><b>🔎 Под заказ — найду, где выгоднее</b>' +
+      '<span>Цена ориентировочная, уже с моей услугой. Точную назову после подбора — могу найти другую модель, размер или под вашу технику.</span>' +
+      '<a href="#/china">Как работает подбор и заказ →</a></div>';
     if (F('info')) html += '<div class="block info-rows">' +
       '<div class="info-row"><span class="info-row__icon">🚚</span><div><b>Доставка в Булаево</b><span>' + esc(config.deliveryDays || '4–5') + ' дней после оплаты, о приезде сообщу в WhatsApp</span></div></div>' +
       '<div class="info-row"><span class="info-row__icon">💳</span><div><b>Оплата переводом</b><span>Реквизиты только лично в WhatsApp. На сайте карту вводить не нужно</span></div></div>' +
@@ -422,38 +422,39 @@
     return { html: html, title: 'Корзина', search: false, tab: 'cart' };
   }
 
-  /* ================= заказ из Китая ================= */
+  /* ================= подбор и заказ (Kaspi, WB, Ozon, Китай) ================= */
 
-  // цена товара (как на площадке) оплачивается сразу, доставка до Булаево — по весу при получении
   function money(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₸'; }
-  function chinaQuote(price, kg) {
-    var c = config.china || {}, up = function (n) { return Math.ceil(n / 100) * 100; };
-    var del = up((kg || 0) * (Number(c.perKg) || 0));
-    return { price: price, del: del, total: price + del, small: price < (Number(c.minOrder) || 0) };
+  // услуга: pct% (не меньше minFee), с суммы сверх bigFrom — bigPct%; итог вверх до 100 ₸
+  function serviceQuote(price) {
+    var c = config.china || {};
+    var fee = Math.max(Number(c.minFee) || 0, Math.min(price, Number(c.bigFrom) || Infinity) * (Number(c.pct) || 0) / 100 + Math.max(0, price - (Number(c.bigFrom) || Infinity)) * (Number(c.bigPct) || 0) / 100);
+    var total = Math.ceil((price + fee) / 100) * 100;
+    return { price: price, fee: total - price, total: total, small: price < (Number(c.minOrder) || 0) };
   }
 
   function viewChina() {
     var c = config.china;
     var html = '<div class="wrap cn">' +
-      '<div class="banner banner--4 cn-hero"><span class="banner__emoji" aria-hidden="true">📦</span><div class="banner__title">Подберу и закажу из Китая</div>' +
-        '<div class="banner__text">Запчасти, инструмент и техника дешевле, чем в магазинах. Подберу то, что подойдёт, оформлю и привезу в Булаево.</div></div>' +
+      '<div class="banner banner--4 cn-hero"><span class="banner__emoji" aria-hidden="true">🔎</span><div class="banner__title">Подберу и закажу выгодно</div>' +
+        '<div class="banner__text">Ищу на Kaspi, Wildberries, Ozon и в Китае — где дешевле и надёжнее. Оформлю, оплачу и привезу в Булаево.</div></div>' +
       '<section class="section"><h2 class="section__title">Что заказываю</h2><div class="cn-chips">' +
         (c.categories || []).map(function (t) { return '<span class="cn-chip">' + esc(t) + '</span>'; }).join('') + '</div>' +
         (c.not ? '<p class="cn-note">' + esc(c.not) + '</p>' : '') + '</section>' +
       '<section class="section"><h2 class="section__title">Как это работает</h2><div class="info-rows cn-card">' +
-        [['🔎', 'Пришлите, что нужно', 'Марку, модель и год машины или техники, VIN или номер старой детали, фото. Можно ссылку.'],
-         ['✅', 'Подберу, что точно подойдёт', 'Сверю совместимость, найду надёжного продавца с хорошими отзывами.'],
-         ['🧾', 'Оформим и оплатим вместе', 'Цену товара оплачиваете при оформлении — видите всё на площадке.'],
-         ['🚚', 'Привезу в Булаево', 'Обычно ' + esc(c.days || '2–3 недели') + '. Взвешиваем при вас, доставку оплачиваете при получении.']].map(function (r) {
+        [['💬', 'Пришлите, что нужно', 'Марку, модель и год машины или техники, VIN или номер старой детали, фото. Можно ссылку.'],
+         ['🔎', 'Найду, где выгоднее', 'Сравню цены на Kaspi, Wildberries, Ozon и в Китае, проверю совместимость и продавца.'],
+         ['🧾', 'Оформим и оплатим вместе', 'Вы видите товар и цену на площадке. Платите один раз: товар + моя услуга.'],
+         ['🚚', 'Привезу в Булаево', 'Срок: ' + esc(c.days || '') + '. Сообщу, когда приедет.']].map(function (r) {
           return '<div class="info-row"><span class="info-row__icon">' + r[0] + '</span><div><b>' + r[1] + '</b><span>' + r[2] + '</span></div></div>';
         }).join('') + '</div></section>' +
       '<section class="section"><h2 class="section__title">Сколько стоит</h2><div class="cn-card">' +
         '<div class="cn-fee"><span>Товар</span><b>цена с площадки</b></div>' +
-        '<div class="cn-fee"><span>Доставка до Булаево</span><b>' + money(c.perKg || 0) + ' за кг</b></div>' +
+        '<div class="cn-fee"><span>Моя услуга</span><b>' + c.pct + '%, минимум ' + money(c.minFee || 0) + '</b></div>' +
+        (c.bigFrom ? '<div class="cn-fee"><span>С суммы сверх ' + money(c.bigFrom) + '</span><b>' + c.bigPct + '%</b></div>' : '') +
         (c.minOrder ? '<div class="cn-fee"><span>Заказ</span><b>от ' + money(c.minOrder) + '</b></div>' : '') +
         '<label class="cn-field"><span>Цена товара, ₸</span><input id="cn-price" type="number" inputmode="numeric" placeholder="Например, 15000"></label>' +
-        '<label class="cn-field"><span>Примерный вес, кг</span><input id="cn-kg" type="number" inputmode="decimal" step="0.1" placeholder="Например, 2.5"></label>' +
-        '<div class="cn-out" id="cn-out">Впишите цену и вес — посчитаю итог</div></div></section>' +
+        '<div class="cn-out" id="cn-out">Впишите цену — посчитаю итог</div></div></section>' +
       ((c.guarantees || []).length ? '<section class="section"><h2 class="section__title">Гарантии</h2><div class="info-rows cn-card">' +
         c.guarantees.map(function (t, i) { return '<div class="info-row"><span class="info-row__icon">' + ['🤝', '📸', '📍', '↩️', '🛠️'][i % 5] + '</span><div><span class="cn-g">' + esc(t) + '</span></div></div>'; }).join('') + '</div></section>' : '') +
       '<section class="section"><h2 class="section__title">Оставить заявку</h2><div class="cn-card">' +
@@ -462,16 +463,15 @@
         '<button class="btn btn--primary btn--block" type="button" data-action="china-send">' + ICON.wa + 'Отправить в WhatsApp</button>' +
         '<p class="cn-note">Фото детали или техпаспорта можно прислать следом в чате.</p></div></section>' +
       '</div>';
-    return { html: html, title: 'Заказ из Китая', search: false };
+    return { html: html, title: 'Подбор и заказ', search: false };
   }
   function chinaCalc() {
     var out = $('#cn-out'); if (!out) return;
-    var v = parseFloat($('#cn-price').value), kg = parseFloat(String($('#cn-kg').value).replace(',', '.'));
-    if (!(v > 0)) { out.innerHTML = 'Впишите цену и вес — посчитаю итог'; return; }
-    var q = chinaQuote(v, kg > 0 ? kg : 0);
+    var v = parseFloat($('#cn-price').value);
+    if (!(v > 0)) { out.innerHTML = 'Впишите цену — посчитаю итог'; return; }
+    var q = serviceQuote(v);
     if (q.small) { out.innerHTML = 'Заказ от ' + money(config.china.minOrder) + '. Такое проще заказать самим — или добавьте что-то ещё.'; return; }
-    out.innerHTML = 'Сейчас: ' + money(q.price) + (kg > 0 ? ' · при получении: ~' + money(q.del) : ' · доставка ' + money(config.china.perKg) + '/кг при получении') +
-      (kg > 0 ? '<b>Всего: ~' + money(q.total) + '</b>' : '');
+    out.innerHTML = 'Товар ' + money(q.price) + ' + услуга ' + money(q.fee) + '<b>Итого: ' + money(q.total) + '</b>';
   }
 
   function viewNotFound() {
@@ -575,7 +575,7 @@
     $('#search-form').addEventListener('submit', function (e) { e.preventDefault(); clearTimeout(t); doSearch(/^#\/search/.test(location.hash)); input.blur(); });
     clear.addEventListener('click', function () { input.value = ''; doSearch(true); input.focus(); });
 
-    document.addEventListener('input', function (e) { if (e.target.id === 'cn-price' || e.target.id === 'cn-kg') chinaCalc(); });
+    document.addEventListener('input', function (e) { if (e.target.id === 'cn-price') chinaCalc(); });
     document.addEventListener('click', function (e) {
       var el = e.target;
       while (el && el.nodeType === 1 && !el.getAttribute('data-action')) el = el.parentNode;
@@ -590,8 +590,8 @@
       else if (a === 'china-send') {
         var what = ($('#cn-what').value || '').trim(), qty = parseInt($('#cn-qty').value, 10) || 1;
         if (!what) { toast('Напишите, что нужно, или вставьте ссылку'); $('#cn-what').focus(); return; }
-        if (!OWNER) hit({ e: 'order', id: 'Китай' });
-        window.open(waUrl('Здравствуйте! Хочу заказать из Китая:\n' + what + '\nКоличество: ' + qty), '_blank');
+        if (!OWNER) hit({ e: 'order', id: 'Подбор' });
+        window.open(waUrl('Здравствуйте! Подберите и закажите, пожалуйста:\n' + what + '\nКоличество: ' + qty), '_blank');
       }
       else if (a === 'tab') {
         var name = el.getAttribute('data-tab');
