@@ -450,7 +450,7 @@
         }).join('') + '</div></section>' +
       '<section class="section"><h2 class="section__title">Сколько стоит</h2><div class="cn-card">' +
         '<div class="cn-fee"><span>Товар</span><b>цена с площадки</b></div>' +
-        '<div class="cn-fee"><span>Моя услуга</span><b>' + c.pct + '%, минимум ' + money(c.minFee || 0) + '</b></div>' +
+        '<div class="cn-fee"><span>Моя услуга</span><b>' + c.pct + '%' + (c.minFee ? ', минимум ' + money(c.minFee) : '') + '</b></div>' +
         (c.bigFrom ? '<div class="cn-fee"><span>С суммы сверх ' + money(c.bigFrom) + '</span><b>' + c.bigPct + '%</b></div>' : '') +
         (c.minOrder ? '<div class="cn-fee"><span>Заказ</span><b>от ' + money(c.minOrder) + '</b></div>' : '') +
         '<label class="cn-field"><span>Цена товара, ₸</span><input id="cn-price" type="number" inputmode="numeric" placeholder="Например, 15000"></label>' +
